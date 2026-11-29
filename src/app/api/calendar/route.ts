@@ -38,72 +38,94 @@ export async function GET(req: NextRequest) {
 
     const isAdmin = user.role === UserRole.ADMIN;
     const guestIdParam = isAdmin ? url.searchParams.get("guestId")?.trim() || null : null;
+    const isTodayInMonth = now.dateStr >= startDate && now.dateStr <= endDate;
 
-    const [holidays, prices, records, pendingRequests, sentConfirmationLogs, allGuests] =
-      await Promise.all([
-        prisma.holiday.findMany({
-          where: { date: { gte: startDate, lte: endDate } },
-        }),
-        prisma.mealPrice.findMany({
-          where: { date: { gte: startDate, lte: endDate } },
-        }),
-        prisma.mealRecord.findMany({
-          where: {
-            date: { gte: startDate, lte: endDate },
-            ...(isAdmin ? (guestIdParam ? { userId: guestIdParam } : {}) : { userId: user.id }),
-          },
-          include: {
-            user: {
-              select: {
-                id: true,
-                name: true,
-                email: true,
-                status: true,
-                mealPreference: true,
-                mealStartDate: true,
-              },
+    const [
+      holidays,
+      prices,
+      records,
+      pendingRequests,
+      sentConfirmationLogs,
+      allGuests,
+      todayRecordsRaw,
+      todayHoliday,
+    ] = await Promise.all([
+      prisma.holiday.findMany({
+        where: { date: { gte: startDate, lte: endDate } },
+      }),
+      prisma.mealPrice.findMany({
+        where: { date: { gte: startDate, lte: endDate } },
+      }),
+      prisma.mealRecord.findMany({
+        where: {
+          date: { gte: startDate, lte: endDate },
+          ...(isAdmin ? (guestIdParam ? { userId: guestIdParam } : {}) : { userId: user.id }),
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              status: true,
+              mealPreference: true,
+              mealStartDate: true,
             },
           },
-          orderBy: [{ date: "asc" }, { user: { name: "asc" } }],
-        }),
-        prisma.mealAdjustmentRequest.findMany({
-          where: {
-            date: { gte: startDate, lte: endDate },
-            status: AdjustmentStatus.PENDING,
-            ...(isAdmin ? (guestIdParam ? { userId: guestIdParam } : {}) : { userId: user.id }),
-          },
-        }),
-        isAdmin
-          ? prisma.emailLog.findMany({
-              where: {
-                emailType: "MEAL_CONFIRMATION",
-                status: "SENT",
-                mealDate: { gte: startDate, lte: endDate },
-                ...(guestIdParam ? { guestId: guestIdParam } : {}),
-              },
-              orderBy: { sentAt: "desc" },
-              select: { guestId: true, mealDate: true, sentAt: true },
-            })
-          : Promise.resolve([]),
-        isAdmin
-          ? prisma.user.findMany({
-              where: {
-                role: UserRole.GUEST,
-                ...(guestIdParam ? { id: guestIdParam } : {}),
-              },
-              select: {
-                id: true,
-                name: true,
-                email: true,
-                status: true,
-                mealPreference: true,
-                defaultMealQty: true,
-                mealStartDate: true,
-              },
-              orderBy: { name: "asc" },
-            })
-          : Promise.resolve([]),
-      ]);
+        },
+        orderBy: [{ date: "asc" }, { user: { name: "asc" } }],
+      }),
+      prisma.mealAdjustmentRequest.findMany({
+        where: {
+          date: { gte: startDate, lte: endDate },
+          status: AdjustmentStatus.PENDING,
+          ...(isAdmin ? (guestIdParam ? { userId: guestIdParam } : {}) : { userId: user.id }),
+        },
+      }),
+      isAdmin
+        ? prisma.emailLog.findMany({
+            where: {
+              emailType: "MEAL_CONFIRMATION",
+              status: "SENT",
+              mealDate: { gte: startDate, lte: endDate },
+              ...(guestIdParam ? { guestId: guestIdParam } : {}),
+            },
+            orderBy: { sentAt: "desc" },
+            select: { guestId: true, mealDate: true, sentAt: true },
+          })
+        : Promise.resolve([]),
+      isAdmin
+        ? prisma.user.findMany({
+            where: {
+              role: UserRole.GUEST,
+              ...(guestIdParam ? { id: guestIdParam } : {}),
+            },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              status: true,
+              mealPreference: true,
+              defaultMealQty: true,
+              mealStartDate: true,
+            },
+            orderBy: { name: "asc" },
+          })
+        : Promise.resolve([]),
+      isTodayInMonth
+        ? Promise.resolve([])
+        : prisma.mealRecord.findMany({
+            where: {
+              date: now.dateStr,
+              ...(isAdmin ? (guestIdParam ? { userId: guestIdParam } : {}) : { userId: user.id }),
+            },
+          }),
+      isTodayInMonth
+        ? Promise.resolve(null)
+        : prisma.holiday.findFirst({
+            where: { date: now.dateStr },
+          }),
+    ]);
 
     const confirmationSentMap = new Map<string, string>();
     for (const log of sentConfirmationLogs) {
@@ -190,10 +212,32 @@ export async function GET(req: NextRequest) {
       };
     });
 
+    let todaySummary: { date: string; totalMeals: number; totalAmountPoisha: number };
+    if (isTodayInMonth) {
+      const todayDay = days.find((d) => d.isToday);
+      todaySummary = {
+        date: now.dateStr,
+        totalMeals: todayDay?.totalMeals ?? 0,
+        totalAmountPoisha: todayDay?.totalAmountPoisha ?? 0,
+      };
+    } else {
+      const todayHolidayMap = new Map(todayHoliday ? [[todayHoliday.date, todayHoliday]] : []);
+      await reconcileClosedDayRecordsInMemory(todayRecordsRaw, settings, todayHolidayMap);
+      todaySummary = {
+        date: now.dateStr,
+        totalMeals: todayRecordsRaw.reduce((sum, r) => sum + r.quantity, 0),
+        totalAmountPoisha: todayRecordsRaw.reduce(
+          (sum, r) => sum + r.quantity * r.unitPricePoisha,
+          0
+        ),
+      };
+    }
+
     return NextResponse.json({
       year,
       month,
       today: now.dateStr,
+      todaySummary,
       guestMealStartDate: isAdmin
         ? guestIdParam
           ? allGuests[0]?.mealStartDate ?? null

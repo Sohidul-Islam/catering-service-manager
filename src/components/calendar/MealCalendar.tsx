@@ -105,6 +105,11 @@ interface CalendarResponse {
   year: number;
   month: number;
   today: string;
+  todaySummary?: {
+    date: string;
+    totalMeals: number;
+    totalAmountPoisha: number;
+  };
   guestMealStartDate?: string | null;
   guests?: CalendarGuestSummary[];
   settings: {
@@ -641,6 +646,23 @@ export function MealCalendar({
   }
 
   const days = data?.days ?? [];
+  const todayTotalMeals = useMemo(() => {
+    const todayDay = days.find((d) => d.isToday);
+    if (todayDay) return todayDay.totalMeals;
+    return data?.todaySummary?.totalMeals ?? 0;
+  }, [days, data?.todaySummary]);
+
+  const selectedMonthSummary = useMemo(() => {
+    return days.reduce(
+      (acc, day) => {
+        acc.totalMeals += day.totalMeals;
+        acc.totalAmountPoisha += day.totalAmountPoisha;
+        return acc;
+      },
+      { totalMeals: 0, totalAmountPoisha: 0 }
+    );
+  }, [days]);
+
   const firstDow = days.length > 0 ? getDayOfWeekUtc(days[0].date) : 0;
   const paddedCells: (CalendarDay | null)[] = [
     ...Array.from({ length: firstDow }, () => null),
@@ -939,6 +961,37 @@ export function MealCalendar({
               </button>
             </div>
           </div>
+
+          {/* Summary Metrics */}
+          {data && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-xs">
+                <span className="font-medium text-blue-700">Today:</span>
+                <span className="font-bold text-blue-950">
+                  {todayTotalMeals} {todayTotalMeals === 1 ? "meal" : "meals"}
+                </span>
+              </div>
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-xs">
+                <span className="font-medium text-emerald-700">
+                  {MONTH_NAMES[month - 1]}:
+                </span>
+                <span className="font-bold text-emerald-950">
+                  {selectedMonthSummary.totalMeals}{" "}
+                  {selectedMonthSummary.totalMeals === 1 ? "meal" : "meals"}
+                </span>
+              </div>
+              {showSingleGuestCell && (
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+                  <span className="font-medium text-slate-600">
+                    {MONTH_NAMES[month - 1]} Bill:
+                  </span>
+                  <span className="font-bold text-slate-900">
+                    {formatBDT(selectedMonthSummary.totalAmountPoisha)}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
