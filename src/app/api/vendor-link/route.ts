@@ -6,6 +6,7 @@ import {
   regenerateCurrentVendorToken,
   VendorShareError,
 } from "@/services/vendor-share.service";
+import { buildMonthlyOverviewShareUrl } from "@/services/monthly-overview-share.service";
 import { handleApiError } from "@/lib/api-utils";
 
 export async function GET(req: NextRequest) {
@@ -20,6 +21,7 @@ export async function GET(req: NextRequest) {
       year: record.year,
       month: record.month,
       url: buildVendorShareUrl(record.token, origin),
+      monthlyOverviewUrl: buildMonthlyOverviewShareUrl(record.token, origin),
     });
   } catch (error) {
     if (error instanceof VendorShareError) {
@@ -41,6 +43,7 @@ export async function POST(req: NextRequest) {
       year: record.year,
       month: record.month,
       url: buildVendorShareUrl(record.token, origin),
+      monthlyOverviewUrl: buildMonthlyOverviewShareUrl(record.token, origin),
     });
   } catch (error) {
     if (error instanceof VendorShareError) {

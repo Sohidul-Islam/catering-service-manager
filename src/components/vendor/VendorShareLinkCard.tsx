@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Check, Copy, ExternalLink, Link2, RefreshCw } from "lucide-react";
+import { Check, Copy, ExternalLink, FileSpreadsheet, Link2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,10 +10,12 @@ import { toast } from "sonner";
 export function VendorShareLinkCard() {
   const [token, setToken] = useState<string | null>(null);
   const [url, setUrl] = useState<string>("");
+  const [overviewUrl, setOverviewUrl] = useState<string>("");
   const [monthLabel, setMonthLabel] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [regenerating, setRegenerating] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedVendor, setCopiedVendor] = useState(false);
+  const [copiedOverview, setCopiedOverview] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -24,6 +26,7 @@ export function VendorShareLinkCard() {
         if (!active) return;
         setToken(json.token);
         setUrl(`${window.location.origin}/vendor-meals/${json.token}`);
+        setOverviewUrl(`${window.location.origin}/monthly-meal-overview/${json.token}`);
         setMonthLabel(
           new Date(json.year, json.month - 1, 1).toLocaleDateString("en-US", {
             month: "long",
@@ -52,9 +55,11 @@ export function VendorShareLinkCard() {
       if (!res.ok) throw new Error(json.error || "Failed to regenerate vendor link");
       setToken(json.token);
       const nextUrl = `${window.location.origin}/vendor-meals/${json.token}`;
+      const nextOverviewUrl = `${window.location.origin}/monthly-meal-overview/${json.token}`;
       setUrl(nextUrl);
+      setOverviewUrl(nextOverviewUrl);
       await navigator.clipboard?.writeText(nextUrl);
-      toast.success("New vendor link generated & copied!");
+      toast.success("New share token generated & vendor link copied!");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Regenerate failed");
     } finally {
@@ -62,61 +67,39 @@ export function VendorShareLinkCard() {
     }
   }
 
-  async function handleCopy() {
+  async function handleCopyVendor() {
     if (!url) return;
     await navigator.clipboard?.writeText(url);
-    setCopied(true);
+    setCopiedVendor(true);
     toast.success("Vendor meal link copied!");
-    setTimeout(() => setCopied(false), 2000);
+    setTimeout(() => setCopiedVendor(false), 2000);
+  }
+
+  async function handleCopyOverview() {
+    if (!overviewUrl) return;
+    await navigator.clipboard?.writeText(overviewUrl);
+    setCopiedOverview(true);
+    toast.success("Monthly meal overview link copied!");
+    setTimeout(() => setCopiedOverview(false), 2000);
   }
 
   return (
     <Card className="border-blue-200 bg-blue-50/40">
-      <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1 min-w-0">
+      <CardContent className="p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Link2 className="h-4 w-4 text-blue-600 shrink-0" />
             <span className="text-sm font-semibold text-slate-900">
-              Vendor Shareable Meal Link
+              Public Shareable Links
             </span>
-            {monthLabel && <Badge variant="info">{monthLabel} Only</Badge>}
+            {monthLabel && <Badge variant="info">{monthLabel}</Badge>}
             {token && (
               <Badge variant="muted" className="font-mono">
                 Token: {token}
               </Badge>
             )}
           </div>
-          <p className="text-xs text-slate-600">
-            Share this link with your meal vendor to view live Today, Tomorrow, and daily meal
-            counts for the current month (no login or guest details exposed).
-          </p>
-          {!loading && url && (
-            <p className="text-xs font-mono text-slate-800 bg-white border border-slate-200 rounded px-2.5 py-1 inline-block break-all">
-              {url}
-            </p>
-          )}
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <Button
-            size="sm"
-            onClick={() => void handleCopy()}
-            disabled={loading || !url}
-          >
-            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            {copied ? "Copied" : "Copy Link"}
-          </Button>
-          {url && (
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              Open
-            </a>
-          )}
           <Button
             size="sm"
             variant="outline"
@@ -127,6 +110,88 @@ export function VendorShareLinkCard() {
             <RefreshCw className={`h-3.5 w-3.5 ${regenerating ? "animate-spin" : ""}`} />
             New Token
           </Button>
+        </div>
+
+        {/* Vendor Daily Meal Count Link */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-100 bg-white/80 p-3">
+          <div className="space-y-1 min-w-0">
+            <p className="text-xs font-semibold text-slate-800">
+              Vendor Daily Meal Count (No Guest Details)
+            </p>
+            <p className="text-xs text-slate-500">
+              Share with your meal vendor to view Today, Tomorrow, and daily total counts.
+            </p>
+            {!loading && url && (
+              <p className="text-xs font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded px-2.5 py-1 inline-block break-all">
+                {url}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              size="sm"
+              onClick={() => void handleCopyVendor()}
+              disabled={loading || !url}
+            >
+              {copiedVendor ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedVendor ? "Copied" : "Copy Link"}
+            </Button>
+            {url && (
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open
+              </a>
+            )}
+          </div>
+        </div>
+
+        {/* Monthly Meal Overview Link */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-100 bg-white/80 p-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-1.5">
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+              <p className="text-xs font-semibold text-slate-800">
+                Monthly Meal Overview (Guest-Wise Meals, Bills, Payment Status &amp; Invoices)
+              </p>
+            </div>
+            <p className="text-xs text-slate-500">
+              Public summary showing each guest&apos;s monthly total meals, day-wise breakdown, bill, payment status, and invoice link.
+            </p>
+            {!loading && overviewUrl && (
+              <p className="text-xs font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded px-2.5 py-1 inline-block break-all">
+                {overviewUrl}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void handleCopyOverview()}
+              disabled={loading || !overviewUrl}
+            >
+              {copiedOverview ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedOverview ? "Copied" : "Copy Overview"}
+            </Button>
+            {overviewUrl && (
+              <a
+                href={overviewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open
+              </a>
+            )}
+          </div>
         </div>
       </CardContent>
     </Card>
