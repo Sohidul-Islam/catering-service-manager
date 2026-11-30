@@ -7,7 +7,7 @@ import {
   reconcileClosedDayRecordsInMemory,
 } from "@/services/schedule.service";
 import { getGuestDashboardData } from "@/services/guest-dashboard.service";
-import { getMonthDateRange, getNowInTimezone, getTomorrowDateStr } from "@/lib/timezone";
+import { getMonthDateRange, getNowInTimezone, getTomorrowDateStr, parseDateStr } from "@/lib/timezone";
 import { handleApiError } from "@/lib/api-utils";
 import { AdjustmentStatus, UserRole, UserStatus } from "@prisma/client";
 
@@ -17,11 +17,22 @@ export async function GET() {
     const now = getNowInTimezone(settings.timezone);
     const tomorrow = getTomorrowDateStr(settings.timezone);
 
+    const tomorrowParsed = parseDateStr(tomorrow);
     await ensureMonthSchedule(now.year, now.month, null, false, settings);
+    if (tomorrowParsed.year !== now.year || tomorrowParsed.month !== now.month) {
+      await ensureMonthSchedule(
+        tomorrowParsed.year,
+        tomorrowParsed.month,
+        null,
+        false,
+        settings
+      );
+    }
 
     const monthDates = getMonthDateRange(now.year, now.month);
     const startDate = monthDates[0];
     const endDate = monthDates[monthDates.length - 1];
+    const queryEndDate = tomorrow > endDate ? tomorrow : endDate;
 
     if (user.role === UserRole.ADMIN) {
       const [
@@ -35,10 +46,10 @@ export async function GET() {
       ] = await Promise.all([
         prisma.user.count({ where: { role: UserRole.GUEST, status: UserStatus.ACTIVE } }),
         prisma.mealRecord.findMany({
-          where: { date: { gte: startDate, lte: endDate } },
+          where: { date: { gte: startDate, lte: queryEndDate } },
         }),
         prisma.holiday.findMany({
-          where: { date: { gte: startDate, lte: endDate } },
+          where: { date: { gte: startDate, lte: queryEndDate } },
         }),
         prisma.invoice.findMany({
           where: { year: now.year, month: now.month },
@@ -79,14 +90,16 @@ export async function GET() {
       for (const r of monthRecords) {
         if (r.date === now.dateStr) todayMeals += r.quantity;
         if (r.date === tomorrow) tomorrowMeals += r.quantity;
-        monthlyMeals += r.quantity;
-        const amt = r.quantity * r.unitPricePoisha;
-        monthlyAmountPoisha += amt;
+        if (r.date <= endDate) {
+          monthlyMeals += r.quantity;
+          const amt = r.quantity * r.unitPricePoisha;
+          monthlyAmountPoisha += amt;
 
-        const entry = dailyChartMap.get(r.date);
-        if (entry) {
-          entry.meals += r.quantity;
-          entry.amountBdt += amt / 100;
+          const entry = dailyChartMap.get(r.date);
+          if (entry) {
+            entry.meals += r.quantity;
+            entry.amountBdt += amt / 100;
+          }
         }
       }
 

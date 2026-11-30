@@ -153,14 +153,18 @@ export default function GuestDashboardPage() {
     const prevQty = data.tomorrowMeal?.quantity ?? 0;
     const unitPrice = data.tomorrowMeal?.unitPricePoisha ?? 0;
     const diff = nextQty - prevQty;
+    const tomorrowInCurrentMonth = data.tomorrow.startsWith(
+      `${data.year}-${String(data.month).padStart(2, "0")}-`
+    );
 
     setData({
       ...data,
       tomorrowMeal: data.tomorrowMeal
         ? { ...data.tomorrowMeal, quantity: nextQty }
         : { date: data.tomorrow, quantity: nextQty, unitPricePoisha: unitPrice },
-      monthlyMeals: data.monthlyMeals + diff,
-      monthlyBillPoisha: data.monthlyBillPoisha + diff * unitPrice,
+      monthlyMeals: data.monthlyMeals + (tomorrowInCurrentMonth ? diff : 0),
+      monthlyBillPoisha:
+        data.monthlyBillPoisha + (tomorrowInCurrentMonth ? diff * unitPrice : 0),
       upcomingMeals: data.upcomingMeals.map((m) =>
         m.date === data.tomorrow ? { ...m, quantity: nextQty } : m
       ),

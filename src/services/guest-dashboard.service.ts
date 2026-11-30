@@ -6,10 +6,12 @@ import {
   reconcileClosedDayRecordsInMemory,
 } from "@/services/schedule.service";
 import {
+  addDays,
   getMonthDateRange,
   getNowInTimezone,
   getTomorrowDateStr,
   isPastMealDeadline,
+  parseDateStr,
 } from "@/lib/timezone";
 import { AdjustmentStatus } from "@prisma/client";
 
@@ -18,16 +20,28 @@ export async function getGuestDashboardData(userId: string) {
   const now = getNowInTimezone(settings.timezone);
   const tomorrow = getTomorrowDateStr(settings.timezone);
 
-  await ensureMonthSchedule(now.year, now.month, null, false, settings);
-
   const monthDates = getMonthDateRange(now.year, now.month);
   const startDate = monthDates[0];
   const endDate = monthDates[monthDates.length - 1];
+  const upcomingWindowEnd = addDays(now.dateStr, 14);
+  const queryEndDate = upcomingWindowEnd > endDate ? upcomingWindowEnd : endDate;
+  const queryEndParsed = parseDateStr(queryEndDate);
 
-  const [monthRecords, allInvoices, recentPayments, holidays, tomorrowPendingReq] =
+  await ensureMonthSchedule(now.year, now.month, null, false, settings);
+  if (queryEndParsed.year !== now.year || queryEndParsed.month !== now.month) {
+    await ensureMonthSchedule(
+      queryEndParsed.year,
+      queryEndParsed.month,
+      null,
+      false,
+      settings
+    );
+  }
+
+  const [allRecords, allInvoices, recentPayments, holidays, tomorrowPendingReq] =
     await Promise.all([
       prisma.mealRecord.findMany({
-        where: { userId, date: { gte: startDate, lte: endDate } },
+        where: { userId, date: { gte: startDate, lte: queryEndDate } },
         orderBy: { date: "asc" },
       }),
       prisma.invoice.findMany({
@@ -41,7 +55,7 @@ export async function getGuestDashboardData(userId: string) {
         include: { invoice: { select: { invoiceNumber: true } } },
       }),
       prisma.holiday.findMany({
-        where: { date: { gte: startDate, lte: endDate } },
+        where: { date: { gte: startDate, lte: queryEndDate } },
       }),
       prisma.mealAdjustmentRequest.findFirst({
         where: { userId, date: tomorrow, status: AdjustmentStatus.PENDING },
@@ -49,9 +63,10 @@ export async function getGuestDashboardData(userId: string) {
     ]);
 
   const holidayMap = new Map(holidays.map((h) => [h.date, h]));
-  await reconcileClosedDayRecordsInMemory(monthRecords, settings, holidayMap);
-  const todayRec = monthRecords.find((r) => r.date === now.dateStr) ?? null;
-  const tomorrowRec = monthRecords.find((r) => r.date === tomorrow) ?? null;
+  await reconcileClosedDayRecordsInMemory(allRecords, settings, holidayMap);
+  const currentMonthRecords = allRecords.filter((r) => r.date <= endDate);
+  const todayRec = allRecords.find((r) => r.date === now.dateStr) ?? null;
+  const tomorrowRec = allRecords.find((r) => r.date === tomorrow) ?? null;
   const tomorrowLocked = isPastMealDeadline(
     tomorrow,
     settings.deadlineHour,
@@ -60,8 +75,8 @@ export async function getGuestDashboardData(userId: string) {
   );
   const tomorrowWorking = isWorkingDay(tomorrow, settings, holidayMap);
 
-  const monthlyMeals = monthRecords.reduce((s, r) => s + r.quantity, 0);
-  const monthlyBillPoisha = monthRecords.reduce(
+  const monthlyMeals = currentMonthRecords.reduce((s, r) => s + r.quantity, 0);
+  const monthlyBillPoisha = currentMonthRecords.reduce(
     (s, r) => s + r.quantity * r.unitPricePoisha,
     0
   );
@@ -70,7 +85,7 @@ export async function getGuestDashboardData(userId: string) {
   const totalPaidAllPoisha = allInvoices.reduce((s, i) => s + i.paidAmountPoisha, 0);
   const remainingDuesPoisha = Math.max(0, totalBilledAllPoisha - totalPaidAllPoisha);
 
-  const upcomingMeals = monthRecords
+  const upcomingMeals = allRecords
     .filter((r) => r.date >= now.dateStr)
     .slice(0, 7);
 
