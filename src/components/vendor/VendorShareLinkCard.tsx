@@ -7,7 +7,11 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
 
-export function VendorShareLinkCard() {
+export function VendorShareLinkCard({
+  showMonthlyOverview = false,
+}: {
+  showMonthlyOverview?: boolean;
+}) {
   const [token, setToken] = useState<string | null>(null);
   const [url, setUrl] = useState<string>("");
   const [overviewUrl, setOverviewUrl] = useState<string>("");
@@ -90,7 +94,7 @@ export function VendorShareLinkCard() {
           <div className="flex flex-wrap items-center gap-2">
             <Link2 className="h-4 w-4 text-blue-600 shrink-0" />
             <span className="text-sm font-semibold text-slate-900">
-              Public Shareable Links
+              {showMonthlyOverview ? "Public Shareable Links" : "Vendor Shareable Meal Link"}
             </span>
             {monthLabel && <Badge variant="info">{monthLabel}</Badge>}
             {token && (
@@ -151,48 +155,50 @@ export function VendorShareLinkCard() {
           </div>
         </div>
 
-        {/* Monthly Meal Overview Link */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-100 bg-white/80 p-3">
-          <div className="space-y-1 min-w-0">
-            <div className="flex items-center gap-1.5">
-              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-              <p className="text-xs font-semibold text-slate-800">
-                Monthly Meal Overview (Guest-Wise Meals, Bills, Payment Status &amp; Invoices)
+        {/* Monthly Meal Overview Link (Admin Dashboard only) */}
+        {showMonthlyOverview && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-100 bg-white/80 p-3">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-1.5">
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                <p className="text-xs font-semibold text-slate-800">
+                  Monthly Meal Overview (Guest-Wise Meals, Bills, Payment Status &amp; Invoices)
+                </p>
+              </div>
+              <p className="text-xs text-slate-500">
+                Public summary showing each guest&apos;s monthly total meals, day-wise breakdown, bill, payment status, and invoice link.
               </p>
+              {!loading && overviewUrl && (
+                <p className="text-xs font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded px-2.5 py-1 inline-block break-all">
+                  {overviewUrl}
+                </p>
+              )}
             </div>
-            <p className="text-xs text-slate-500">
-              Public summary showing each guest&apos;s monthly total meals, day-wise breakdown, bill, payment status, and invoice link.
-            </p>
-            {!loading && overviewUrl && (
-              <p className="text-xs font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded px-2.5 py-1 inline-block break-all">
-                {overviewUrl}
-              </p>
-            )}
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => void handleCopyOverview()}
-              disabled={loading || !overviewUrl}
-            >
-              {copiedOverview ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              {copiedOverview ? "Copied" : "Copy Overview"}
-            </Button>
-            {overviewUrl && (
-              <a
-                href={overviewUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void handleCopyOverview()}
+                disabled={loading || !overviewUrl}
               >
-                <ExternalLink className="h-3.5 w-3.5" />
-                Open
-              </a>
-            )}
+                {copiedOverview ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedOverview ? "Copied" : "Copy Overview"}
+              </Button>
+              {overviewUrl && (
+                <a
+                  href={overviewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open
+                </a>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </CardContent>
     </Card>
   );
