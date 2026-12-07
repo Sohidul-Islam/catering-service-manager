@@ -12,6 +12,7 @@ import { renderGuestInvitationEmail } from "@/lib/email/templates/guest-invitati
 import { renderPasswordResetEmail } from "@/lib/email/templates/password-reset";
 import { getSettings } from "./schedule.service";
 import { buildPublicInvoiceUrl, generatePublicInvoiceToken, getActivePublicToken } from "./public-invoice.service";
+import { formatMonthYear } from "@/lib/timezone";
 import { EmailType } from "@prisma/client";
 
 export class NotificationError extends Error {
@@ -241,10 +242,7 @@ export async function previewInvoiceEmail(params: {
     ? buildPublicInvoiceUrl(tokenRecord.token, params.origin)
     : null;
 
-  const billingPeriod = new Date(invoice.year, invoice.month - 1).toLocaleDateString("en-US", {
-    month: "long",
-    year: "numeric",
-  });
+  const billingPeriod = formatMonthYear(invoice.year, invoice.month);
 
   const rendered = renderInvoiceEmail({
     guestName: invoice.user.name,

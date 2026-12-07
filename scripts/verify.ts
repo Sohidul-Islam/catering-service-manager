@@ -12,7 +12,7 @@ import {
   generateMonthlyInvoices,
   recalculateInvoiceFromMeals,
 } from "../src/services/invoice.service";
-import { recordPayment, PaymentServiceError } from "../src/services/payment.service";
+import { recordPayment, deletePayment, PaymentServiceError } from "../src/services/payment.service";
 import {
   generatePublicInvoiceToken,
   getPublicInvoiceByToken,
@@ -115,6 +115,7 @@ async function run() {
       status: UserStatus.INVITED,
       mealPreference: MealPreference.REGULAR,
       defaultMealQty: 1,
+      mealStartDate: "2028-03-01",
     },
   });
 
@@ -127,6 +128,7 @@ async function run() {
       status: UserStatus.ACTIVE,
       mealPreference: MealPreference.OCCASIONAL,
       defaultMealQty: 0,
+      mealStartDate: "2028-03-01",
     },
   });
 
@@ -341,6 +343,79 @@ async function run() {
   });
   assert.equal(finalPay.invoice.paidAmountPoisha, 32000);
   assert.equal(finalPay.invoice.status, InvoiceStatus.PAID);
+
+  // 7b. FIFO PARTIAL allocation + subsequent FULL payment + deletePayment reversal
+  const regInvoice = await prisma.invoice.findUnique({
+    where: { userId_year_month: { userId: regGuest.id, year: TEST_YEAR, month: TEST_MONTH } },
+    include: { items: { orderBy: { date: "asc" } } },
+  });
+  assert.ok(regInvoice, "Invoice should be generated for regGuest");
+  const regFirstPaidItem = regInvoice.items.find((i) => i.totalAmountPoisha > 0)!;
+  const regSecondPaidItem = regInvoice.items.find(
+    (i) => i.id !== regFirstPaidItem.id && i.totalAmountPoisha > 0
+  )!;
+  assert.ok(regFirstPaidItem && regSecondPaidItem, "regGuest should have multiple payable items");
+
+  // Partial payment covering first item completely + half of second item
+  const partialAmt =
+    regFirstPaidItem.totalAmountPoisha + Math.floor(regSecondPaidItem.totalAmountPoisha / 2);
+  const partialPay = await recordPayment({
+    invoiceId: regInvoice.id,
+    recordedById: admin.id,
+    paymentType: PaymentType.PARTIAL,
+    method: PaymentMethod.CASH,
+    amountPoisha: partialAmt,
+  });
+  assert.equal(partialPay.invoice.status, InvoiceStatus.PARTIALLY_PAID);
+
+  const [firstAfterPartial, secondAfterPartial] = await Promise.all([
+    prisma.invoiceItem.findUnique({ where: { id: regFirstPaidItem.id } }),
+    prisma.invoiceItem.findUnique({ where: { id: regSecondPaidItem.id } }),
+  ]);
+  assert.equal(firstAfterPartial?.isPaid, true, "FIFO partial payment must mark covered first item Paid");
+  assert.equal(
+    secondAfterPartial?.paidAmountPoisha,
+    Math.floor(regSecondPaidItem.totalAmountPoisha / 2),
+    "FIFO partial payment must partially allocate remainder to second item"
+  );
+  assert.equal(secondAfterPartial?.isPaid, false, "Partially covered item must stay Unpaid");
+
+  // Finish paying regInvoice with FULL payment -> all payable items must become Paid
+  const regFullPay = await recordPayment({
+    invoiceId: regInvoice.id,
+    recordedById: admin.id,
+    paymentType: PaymentType.FULL,
+    method: PaymentMethod.BANK_TRANSFER,
+  });
+  assert.equal(regFullPay.invoice.status, InvoiceStatus.PAID);
+  const regItemsAfterFull = await prisma.invoiceItem.findMany({
+    where: { invoiceId: regInvoice.id },
+  });
+  assert.ok(
+    regItemsAfterFull.every((i) => i.isPaid),
+    "All items on a PAID invoice via PARTIAL + FULL must be marked Paid"
+  );
+
+  // Void the FULL payment -> reverses item paid amounts and reverts invoice to PARTIALLY_PAID
+  const voidRes = await deletePayment(regFullPay.payment.id, admin.id);
+  assert.ok(voidRes, "deletePayment should return deleted payment summary");
+  assert.equal(voidRes.invoice?.paidAmountPoisha, partialAmt);
+  assert.equal(voidRes.invoice?.status, InvoiceStatus.PARTIALLY_PAID);
+
+  const secondAfterVoid = await prisma.invoiceItem.findUnique({
+    where: { id: regSecondPaidItem.id },
+  });
+  assert.equal(
+    secondAfterVoid?.paidAmountPoisha,
+    Math.floor(regSecondPaidItem.totalAmountPoisha / 2),
+    "Voiding FULL payment must restore second item's partial paidAmountPoisha"
+  );
+  assert.equal(secondAfterVoid?.isPaid, false, "Voiding FULL payment must mark second item Unpaid");
+
+  const voidLog = await prisma.activityLog.findFirst({
+    where: { entityType: "Payment", entityId: regFullPay.payment.id, action: "DELETE_PAYMENT" },
+  });
+  assert.ok(voidLog, "DELETE_PAYMENT activity log must be recorded");
 
   // 8. Public Invoice Token generation, sanitization, revocation, regeneration
   const pubTok1 = await generatePublicInvoiceToken(occInvoice.id, admin.id);

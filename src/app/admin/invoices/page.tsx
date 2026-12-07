@@ -382,6 +382,7 @@ export default function AdminInvoicesPage() {
                 <TableBody>
                   {invoices.map((inv) => {
                   const balance = Math.max(0, inv.totalAmountPoisha - inv.paidAmountPoisha);
+                  const creditPoisha = Math.max(0, inv.paidAmountPoisha - inv.totalAmountPoisha);
                   const lastSent = inv.emailLogs?.[0]?.sentAt ?? null;
                   const pubUrl = getPublicUrl(inv);
 
@@ -442,8 +443,12 @@ export default function AdminInvoicesPage() {
                       <TableCell className="text-right font-medium">
                         {formatBDT(inv.totalAmountPoisha)}
                       </TableCell>
-                      <TableCell className="text-right font-semibold text-red-600">
-                        {formatBDT(balance)}
+                      <TableCell className="text-right font-semibold">
+                        {creditPoisha > 0 ? (
+                          <span className="text-blue-700">Credit {formatBDT(creditPoisha)}</span>
+                        ) : (
+                          <span className="text-red-600">{formatBDT(balance)}</span>
+                        )}
                       </TableCell>
                       <TableCell>
                         <Badge
@@ -519,14 +524,27 @@ export default function AdminInvoicesPage() {
                   {formatBDT(selectedInvoice.paidAmountPoisha)}
                 </p>
               </div>
-              <div>
-                <p className="text-xs text-slate-500">Outstanding</p>
-                <p className="font-bold text-red-600">
-                  {formatBDT(
-                    Math.max(0, selectedInvoice.totalAmountPoisha - selectedInvoice.paidAmountPoisha)
-                  )}
-                </p>
-              </div>
+              {(() => {
+                const creditPoisha = Math.max(
+                  0,
+                  selectedInvoice.paidAmountPoisha - selectedInvoice.totalAmountPoisha
+                );
+                const outstandingPoisha = Math.max(
+                  0,
+                  selectedInvoice.totalAmountPoisha - selectedInvoice.paidAmountPoisha
+                );
+                return creditPoisha > 0 ? (
+                  <div>
+                    <p className="text-xs text-blue-700">Overpaid Credit</p>
+                    <p className="font-bold text-blue-700">{formatBDT(creditPoisha)}</p>
+                  </div>
+                ) : (
+                  <div>
+                    <p className="text-xs text-slate-500">Outstanding</p>
+                    <p className="font-bold text-red-600">{formatBDT(outstandingPoisha)}</p>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Public Link Controls */}

@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { PaymentMethod, PaymentType } from "@prisma/client";
 import { logActivity } from "./activity.service";
-import { computeInvoiceStatus } from "./invoice.service";
+import { computeInvoiceStatus, recalculateInvoice } from "./invoice.service";
 
 export class PaymentServiceError extends Error {
   status: number;
@@ -119,6 +119,22 @@ export async function recordPayment(input: RecordPaymentInput) {
         );
       }
       finalAmountPoisha = amt;
+      // Allocate FIFO across unpaid items up to the partial amount
+      let remaining = finalAmountPoisha;
+      for (const item of invoice.items) {
+        if (remaining <= 0) break;
+        const itemRemaining = item.totalAmountPoisha - item.paidAmountPoisha;
+        if (itemRemaining > 0) {
+          const alloc = Math.min(itemRemaining, remaining);
+          itemAllocations.push({
+            invoiceItemId: item.id,
+            amountPoisha: alloc,
+            newPaid: item.paidAmountPoisha + alloc,
+            itemTotal: item.totalAmountPoisha,
+          });
+          remaining -= alloc;
+        }
+      }
     }
 
     if (finalAmountPoisha <= 0) {
@@ -140,7 +156,9 @@ export async function recordPayment(input: RecordPaymentInput) {
     });
 
     if (itemAllocations.length > 0) {
+      let allocatedSum = 0;
       for (const alloc of itemAllocations) {
+        allocatedSum += alloc.amountPoisha;
         await tx.paymentAllocation.create({
           data: {
             paymentId: payment.id,
@@ -153,6 +171,16 @@ export async function recordPayment(input: RecordPaymentInput) {
           data: {
             paidAmountPoisha: alloc.newPaid,
             isPaid: alloc.newPaid >= alloc.itemTotal,
+          },
+        });
+      }
+      const unallocatedRemaining = finalAmountPoisha - allocatedSum;
+      if (unallocatedRemaining > 0) {
+        await tx.paymentAllocation.create({
+          data: {
+            paymentId: payment.id,
+            invoiceItemId: null,
+            amountPoisha: unallocatedRemaining,
           },
         });
       }
@@ -197,5 +225,81 @@ export async function recordPayment(input: RecordPaymentInput) {
     });
 
     return { payment, invoice: updatedInvoice };
+  });
+}
+
+/**
+ * Voids a recorded payment, reversing any item-level allocations and recalculating
+ * the parent invoice totals and status inside a single transaction.
+ */
+export async function deletePayment(paymentId: string, actorId: string) {
+  return prisma.$transaction(async (tx) => {
+    const payment = await tx.payment.findUnique({
+      where: { id: paymentId },
+      include: {
+        allocations: true,
+        invoice: { select: { id: true, invoiceNumber: true, userId: true } },
+      },
+    });
+
+    if (!payment) {
+      return null;
+    }
+
+    const affectedItemIds = Array.from(
+      new Set(
+        payment.allocations
+          .map((a) => a.invoiceItemId)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+
+    await tx.payment.delete({
+      where: { id: paymentId },
+    });
+
+    for (const itemId of affectedItemIds) {
+      const item = await tx.invoiceItem.findUnique({
+        where: { id: itemId },
+        include: { allocations: true },
+      });
+      if (!item) continue;
+
+      const paidAmountPoisha = item.allocations.reduce((sum, a) => sum + a.amountPoisha, 0);
+      await tx.invoiceItem.update({
+        where: { id: itemId },
+        data: {
+          paidAmountPoisha,
+          isPaid: item.totalAmountPoisha === 0 ? true : paidAmountPoisha >= item.totalAmountPoisha,
+        },
+      });
+    }
+
+    const updatedInvoice = await recalculateInvoice(payment.invoiceId, tx);
+
+    await logActivity({
+      tx,
+      actorId,
+      targetUserId: payment.userId,
+      action: "DELETE_PAYMENT",
+      entityType: "Payment",
+      entityId: payment.id,
+      previousValue: JSON.stringify({
+        invoiceNumber: payment.invoice.invoiceNumber,
+        paymentType: payment.paymentType,
+        method: payment.method,
+        amountPoisha: payment.amountPoisha,
+        reference: payment.reference,
+        note: payment.note,
+      }),
+    });
+
+    return {
+      id: payment.id,
+      invoiceId: payment.invoiceId,
+      invoiceNumber: payment.invoice.invoiceNumber,
+      amountPoisha: payment.amountPoisha,
+      invoice: updatedInvoice,
+    };
   });
 }

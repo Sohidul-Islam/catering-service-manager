@@ -212,6 +212,7 @@ export async function updateMealQuantity(input: UpdateMealInput) {
         const idsToUpdate: string[] = [];
         const staleClosedIds: string[] = [];
         for (const fRec of futureRecords) {
+          if (fRec.isFinalized) continue;
           if (!isWorkingDay(fRec.date, settings, futureHolidayMap)) {
             if (isInvalidClosedDayRecord(fRec)) {
               staleClosedIds.push(fRec.id);

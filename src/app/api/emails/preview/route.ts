@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
         invoiceId: data.invoiceId,
         actorId: admin.id,
         origin,
-        ensurePublicToken: true,
+        ensurePublicToken: false,
       });
       return NextResponse.json({ preview, recipientCount: 1 });
     }

@@ -47,6 +47,18 @@ export async function PATCH(req: NextRequest) {
       },
     });
 
+    if (existing.defaultMealPricePoisha !== updated.defaultMealPricePoisha) {
+      const priceOverrides = await prisma.mealPrice.findMany({ select: { date: true } });
+      const overrideDates = priceOverrides.map((p) => p.date);
+      await prisma.mealRecord.updateMany({
+        where: {
+          isFinalized: false,
+          ...(overrideDates.length > 0 ? { date: { notIn: overrideDates } } : {}),
+        },
+        data: { unitPricePoisha: updated.defaultMealPricePoisha },
+      });
+    }
+
     if (existing.weekendDays !== updated.weekendDays) {
       const unfinalizedDates = await prisma.mealRecord.findMany({
         where: { isFinalized: false },

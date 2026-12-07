@@ -46,9 +46,9 @@ export async function recalculateInvoice(
   });
 }
 
-function buildInvoiceNumber(year: number, month: number, userId: string): string {
+function buildInvoiceNumber(year: number, month: number, userId: string, suffixLength = 6): string {
   const ym = `${year}${String(month).padStart(2, "0")}`;
-  const suffix = userId.slice(-6).toUpperCase();
+  const suffix = userId.slice(-suffixLength).toUpperCase();
   return `INV-${ym}-${suffix}`;
 }
 
@@ -101,7 +101,6 @@ export async function generateMonthlyInvoices(
   }
 
   const invoiceByGuest = new Map(existingInvoices.map((inv) => [inv.userId, inv]));
-  const unfinalizedIds: string[] = [];
   const generatedInvoices = [];
 
   for (const guest of guests) {
@@ -118,48 +117,58 @@ export async function generateMonthlyInvoices(
       continue;
     }
 
-    const invoice =
-      existingInvoice ??
-      (await prisma.invoice.create({
-        data: {
-          invoiceNumber: buildInvoiceNumber(year, month, guest.id),
-          userId: guest.id,
-          year,
-          month,
-        },
-        include: { items: true, payments: true },
-      }));
+    const updated = await prisma.$transaction(async (tx) => {
+      let invoice = existingInvoice;
+      if (!invoice) {
+        let invoiceNumber = buildInvoiceNumber(year, month, guest.id, 6);
+        const collision = await tx.invoice.findUnique({
+          where: { invoiceNumber },
+          select: { id: true },
+        });
+        if (collision) {
+          invoiceNumber = buildInvoiceNumber(year, month, guest.id, 10);
+        }
 
-    const existingItemsByRecord = new Map(
-      invoice.items.map((item) => [item.mealRecordId, item])
-    );
-
-    const itemsToCreate: Prisma.InvoiceItemCreateManyInput[] = [];
-    const itemUpdates: Promise<unknown>[] = [];
-
-    let totalMeals = 0;
-    let totalAmountPoisha = 0;
-
-    for (const rec of records) {
-      const itemTotal = rec.quantity * rec.unitPricePoisha;
-      totalMeals += rec.quantity;
-      totalAmountPoisha += itemTotal;
-
-      if (!rec.isFinalized) {
-        unfinalizedIds.push(rec.id);
+        invoice = await tx.invoice.create({
+          data: {
+            invoiceNumber,
+            userId: guest.id,
+            year,
+            month,
+          },
+          include: { items: true, payments: true },
+        });
       }
 
-      const existingItem = existingItemsByRecord.get(rec.id);
-      if (existingItem) {
-        const nextIsPaid = itemTotal === 0 ? true : existingItem.paidAmountPoisha >= itemTotal;
-        if (
-          existingItem.quantity !== rec.quantity ||
-          existingItem.unitPricePoisha !== rec.unitPricePoisha ||
-          existingItem.totalAmountPoisha !== itemTotal ||
-          existingItem.isPaid !== nextIsPaid
-        ) {
-          itemUpdates.push(
-            prisma.invoiceItem.update({
+      const existingItemsByRecord = new Map(
+        invoice.items.map((item) => [item.mealRecordId, item])
+      );
+
+      const itemsToCreate: Prisma.InvoiceItemCreateManyInput[] = [];
+      const guestUnfinalizedIds: string[] = [];
+
+      let totalMeals = 0;
+      let totalAmountPoisha = 0;
+
+      for (const rec of records) {
+        const itemTotal = rec.quantity * rec.unitPricePoisha;
+        totalMeals += rec.quantity;
+        totalAmountPoisha += itemTotal;
+
+        if (!rec.isFinalized) {
+          guestUnfinalizedIds.push(rec.id);
+        }
+
+        const existingItem = existingItemsByRecord.get(rec.id);
+        if (existingItem) {
+          const nextIsPaid = itemTotal === 0 ? true : existingItem.paidAmountPoisha >= itemTotal;
+          if (
+            existingItem.quantity !== rec.quantity ||
+            existingItem.unitPricePoisha !== rec.unitPricePoisha ||
+            existingItem.totalAmountPoisha !== itemTotal ||
+            existingItem.isPaid !== nextIsPaid
+          ) {
+            await tx.invoiceItem.update({
               where: { id: existingItem.id },
               data: {
                 quantity: rec.quantity,
@@ -167,66 +176,66 @@ export async function generateMonthlyInvoices(
                 totalAmountPoisha: itemTotal,
                 isPaid: nextIsPaid,
               },
-            })
-          );
+            });
+          }
+        } else {
+          itemsToCreate.push({
+            invoiceId: invoice.id,
+            mealRecordId: rec.id,
+            date: rec.date,
+            quantity: rec.quantity,
+            unitPricePoisha: rec.unitPricePoisha,
+            totalAmountPoisha: itemTotal,
+            paidAmountPoisha: 0,
+            isPaid: itemTotal === 0,
+          });
         }
-      } else {
-        itemsToCreate.push({
-          invoiceId: invoice.id,
-          mealRecordId: rec.id,
-          date: rec.date,
-          quantity: rec.quantity,
-          unitPricePoisha: rec.unitPricePoisha,
-          totalAmountPoisha: itemTotal,
-          paidAmountPoisha: 0,
-          isPaid: itemTotal === 0,
+      }
+
+      if (itemsToCreate.length > 0) {
+        await tx.invoiceItem.createMany({ data: itemsToCreate });
+      }
+
+      if (guestUnfinalizedIds.length > 0) {
+        await tx.mealRecord.updateMany({
+          where: { id: { in: guestUnfinalizedIds } },
+          data: { isFinalized: true },
         });
       }
-    }
 
-    if (itemsToCreate.length > 0) {
-      await prisma.invoiceItem.createMany({ data: itemsToCreate });
-    }
-    if (itemUpdates.length > 0) {
-      await Promise.all(itemUpdates);
-    }
+      const paidAmountPoisha = invoice.payments.reduce((sum, p) => sum + p.amountPoisha, 0);
+      const status = computeInvoiceStatus(totalAmountPoisha, paidAmountPoisha);
 
-    const paidAmountPoisha = invoice.payments.reduce((sum, p) => sum + p.amountPoisha, 0);
-    const status = computeInvoiceStatus(totalAmountPoisha, paidAmountPoisha);
+      const nextInvoice = await tx.invoice.update({
+        where: { id: invoice.id },
+        data: {
+          totalMeals,
+          totalAmountPoisha,
+          paidAmountPoisha,
+          status,
+        },
+      });
 
-    const updated = await prisma.invoice.update({
-      where: { id: invoice.id },
-      data: {
-        totalMeals,
-        totalAmountPoisha,
-        paidAmountPoisha,
-        status,
-      },
-    });
+      await logActivity({
+        tx,
+        actorId,
+        targetUserId: guest.id,
+        action: "GENERATE_INVOICE",
+        entityType: "Invoice",
+        entityId: invoice.id,
+        newValue: JSON.stringify({
+          invoiceNumber: invoice.invoiceNumber,
+          year,
+          month,
+          totalMeals: nextInvoice.totalMeals,
+          totalAmountPoisha: nextInvoice.totalAmountPoisha,
+        }),
+      });
 
-    await logActivity({
-      actorId,
-      targetUserId: guest.id,
-      action: "GENERATE_INVOICE",
-      entityType: "Invoice",
-      entityId: invoice.id,
-      newValue: JSON.stringify({
-        invoiceNumber: invoice.invoiceNumber,
-        year,
-        month,
-        totalMeals: updated.totalMeals,
-        totalAmountPoisha: updated.totalAmountPoisha,
-      }),
+      return nextInvoice;
     });
 
     generatedInvoices.push(updated);
-  }
-
-  if (unfinalizedIds.length > 0) {
-    await prisma.mealRecord.updateMany({
-      where: { id: { in: unfinalizedIds } },
-      data: { isFinalized: true },
-    });
   }
 
   return generatedInvoices;
@@ -246,13 +255,22 @@ export async function recalculateInvoiceFromMeals(invoiceId: string, actorId: st
     const startDate = dates[0];
     const endDate = dates[dates.length - 1];
 
-    const records = await tx.mealRecord.findMany({
-      where: {
-        userId: invoice.userId,
-        date: { gte: startDate, lte: endDate },
-      },
-      orderBy: { date: "asc" },
-    });
+    const [settings, holidays, records] = await Promise.all([
+      getSettings(),
+      tx.holiday.findMany({
+        where: { date: { gte: startDate, lte: endDate } },
+      }),
+      tx.mealRecord.findMany({
+        where: {
+          userId: invoice.userId,
+          date: { gte: startDate, lte: endDate },
+        },
+        orderBy: { date: "asc" },
+      }),
+    ]);
+
+    const holidayMap = new Map(holidays.map((h) => [h.date, h]));
+    await reconcileClosedDayRecordsInMemory(records, settings, holidayMap, tx);
 
     const existingItemsByRecord = new Map(
       invoice.items.map((item) => [item.mealRecordId, item])

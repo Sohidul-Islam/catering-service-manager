@@ -4,7 +4,7 @@ import { CheckCircle2, Clock, UtensilsCrossed } from "lucide-react";
 import { PrintInvoiceButton } from "@/components/invoice/PrintInvoiceButton";
 import { getPublicInvoiceByToken } from "@/services/public-invoice.service";
 import { formatBDT } from "@/lib/money";
-import { formatReadableDate } from "@/lib/timezone";
+import { formatMonthYear, formatReadableDate } from "@/lib/timezone";
 
 export default async function PublicInvoicePage({
   params,
@@ -18,10 +18,8 @@ export default async function PublicInvoicePage({
     notFound();
   }
 
-  const billingPeriod = new Date(invoice.year, invoice.month - 1).toLocaleDateString("en-US", {
-    month: "long",
-    year: "numeric",
-  });
+  const billingPeriod = formatMonthYear(invoice.year, invoice.month);
+  const creditPoisha = Math.max(0, invoice.paidAmountPoisha - invoice.totalAmountPoisha);
 
   const generatedDate = new Date(invoice.generatedAt).toLocaleDateString("en-US", {
     month: "long",
@@ -40,7 +38,7 @@ export default async function PublicInvoicePage({
             </div>
             <div>
               <p className="text-xs uppercase tracking-wider text-slate-300">
-                Office Meal Management
+                {invoice.organizationName || "Office Meal Management"}
               </p>
               <h1 className="text-xl font-bold">Invoice #{invoice.invoiceNumber}</h1>
             </div>
@@ -112,12 +110,21 @@ export default async function PublicInvoicePage({
                 {formatBDT(invoice.paidAmountPoisha)}
               </p>
             </div>
-            <div className="rounded-xl border border-red-200 bg-red-50/70 p-3.5">
-              <p className="text-xs text-red-700">Due</p>
-              <p className="mt-1 text-xl font-bold text-red-600">
-                {formatBDT(invoice.outstandingPoisha)}
-              </p>
-            </div>
+            {creditPoisha > 0 ? (
+              <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5">
+                <p className="text-xs text-blue-700">Overpaid Credit</p>
+                <p className="mt-1 text-xl font-bold text-blue-700">
+                  {formatBDT(creditPoisha)}
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-red-200 bg-red-50/70 p-3.5">
+                <p className="text-xs text-red-700">Due</p>
+                <p className="mt-1 text-xl font-bold text-red-600">
+                  {formatBDT(invoice.outstandingPoisha)}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Meal Details Table */}
@@ -232,12 +239,21 @@ export default async function PublicInvoicePage({
                 {formatBDT(invoice.paidAmountPoisha)}
               </span>
             </div>
-            <div className="flex justify-between w-56 border-t border-slate-200 pt-1.5 text-base">
-              <span className="font-bold text-slate-900">Outstanding:</span>
-              <span className="font-bold text-red-600">
-                {formatBDT(invoice.outstandingPoisha)}
-              </span>
-            </div>
+            {creditPoisha > 0 ? (
+              <div className="flex justify-between w-56 border-t border-slate-200 pt-1.5 text-base">
+                <span className="font-bold text-slate-900">Overpaid Credit:</span>
+                <span className="font-bold text-blue-700">
+                  {formatBDT(creditPoisha)}
+                </span>
+              </div>
+            ) : (
+              <div className="flex justify-between w-56 border-t border-slate-200 pt-1.5 text-base">
+                <span className="font-bold text-slate-900">Outstanding:</span>
+                <span className="font-bold text-red-600">
+                  {formatBDT(invoice.outstandingPoisha)}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </div>

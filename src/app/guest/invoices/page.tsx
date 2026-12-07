@@ -121,7 +121,10 @@ export default function GuestInvoicesPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {invoices.map((inv) => (
+                  {invoices.map((inv) => {
+                    const balance = Math.max(0, inv.totalAmountPoisha - inv.paidAmountPoisha);
+                    const creditPoisha = Math.max(0, inv.paidAmountPoisha - inv.totalAmountPoisha);
+                    return (
                     <TableRow key={inv.id}>
                       <TableCell className="font-mono text-xs font-semibold">
                         {inv.invoiceNumber}
@@ -134,8 +137,12 @@ export default function GuestInvoicesPage() {
                       <TableCell className="text-right text-emerald-700">
                         {formatBDT(inv.paidAmountPoisha)}
                       </TableCell>
-                      <TableCell className="text-right font-semibold text-red-600">
-                        {formatBDT(Math.max(0, inv.totalAmountPoisha - inv.paidAmountPoisha))}
+                      <TableCell className="text-right font-semibold">
+                        {creditPoisha > 0 ? (
+                          <span className="text-blue-700">Credit {formatBDT(creditPoisha)}</span>
+                        ) : (
+                          <span className="text-red-600">{formatBDT(balance)}</span>
+                        )}
                       </TableCell>
                       <TableCell>
                         <Badge
@@ -156,7 +163,8 @@ export default function GuestInvoicesPage() {
                         </Button>
                       </TableCell>
                     </TableRow>
-                  ))}
+                    );
+                  })}
                 </TableBody>
               </Table>
               <TablePagination

@@ -2,11 +2,11 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Mail, Plus, RotateCcw, Search } from "lucide-react";
+import { Mail, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog } from "@/components/ui/dialog";
+import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import {
   Table,
@@ -20,6 +20,7 @@ import { EmailPreviewData, EmailPreviewModal } from "@/components/email/EmailPre
 import { formatBDT, poishaToBdt } from "@/lib/money";
 import { toast } from "sonner";
 import { TableSkeleton } from "@/components/ui/loading-state";
+import { invalidateDashboardCache } from "@/lib/dashboard-cache";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { filterCodecs } from "@/lib/url-filters";
 
@@ -98,6 +99,10 @@ export default function AdminPaymentsPage() {
   const [previewData, setPreviewData] = useState<EmailPreviewData | null>(null);
   const [emailPaymentId, setEmailPaymentId] = useState<string | null>(null);
 
+  // Void payment state
+  const [deleteTarget, setDeleteTarget] = useState<PaymentRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   async function openReceiptPreview(paymentId: string) {
     setEmailPaymentId(paymentId);
     setPreviewOpen(true);
@@ -156,9 +161,11 @@ export default function AdminPaymentsPage() {
         (i) => i.totalAmountPoisha - i.paidAmountPoisha > 0
       );
       setInvoices(openInvoices);
-      if (openInvoices.length > 0 && !selectedInvoiceId) {
-        setSelectedInvoiceId(openInvoices[0].id);
-      }
+      setSelectedInvoiceId((prev) => {
+        if (openInvoices.length === 0) return "";
+        if (prev && openInvoices.some((i) => i.id === prev)) return prev;
+        return openInvoices[0].id;
+      });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to load data");
     } finally {
@@ -221,11 +228,32 @@ export default function AdminPaymentsPage() {
       setSelectedItemIds([]);
       setReference("");
       setNote("");
+      invalidateDashboardCache();
       loadData();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to record payment");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleDeletePayment() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/payments/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to void payment");
+      toast.success("Payment voided and invoice balance updated");
+      setDeleteTarget(null);
+      invalidateDashboardCache();
+      await loadData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to void payment");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -330,7 +358,7 @@ export default function AdminPaymentsPage() {
                   <TableHead>Method</TableHead>
                   <TableHead>Allocated Dates</TableHead>
                   <TableHead className="text-right">Amount</TableHead>
-                  <TableHead className="text-right">Receipt</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -362,13 +390,24 @@ export default function AdminPaymentsPage() {
                       {formatBDT(p.amountPoisha)}
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => openReceiptPreview(p.id)}
-                      >
-                        <Mail className="h-3.5 w-3.5" /> Send Receipt
-                      </Button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => openReceiptPreview(p.id)}
+                        >
+                          <Mail className="h-3.5 w-3.5" /> Send Receipt
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200"
+                          title="Void Payment"
+                          onClick={() => setDeleteTarget(p)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -449,7 +488,7 @@ export default function AdminPaymentsPage() {
                 id="p-amount"
                 type="number"
                 step="0.01"
-                min="1"
+                min="0.01"
                 max={poishaToBdt(outstandingPoisha)}
                 required
                 value={amountBdt}
@@ -529,6 +568,21 @@ export default function AdminPaymentsPage() {
           </div>
         </form>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeletePayment}
+        title="Void Payment"
+        description={
+          deleteTarget
+            ? `Void payment of ${formatBDT(deleteTarget.amountPoisha)} for ${deleteTarget.user.name} on invoice ${deleteTarget.invoice.invoiceNumber}? This will reverse item allocations and recalculate the invoice balance.`
+            : ""
+        }
+        confirmLabel="Void Payment"
+        variant="destructive"
+        loading={deleting}
+      />
 
       <EmailPreviewModal
         open={previewOpen}

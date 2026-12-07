@@ -54,6 +54,16 @@ export async function POST(req: NextRequest) {
         data: { defaultMealPricePoisha: newPoisha },
       });
 
+      const priceOverrides = await prisma.mealPrice.findMany({ select: { date: true } });
+      const overrideDates = priceOverrides.map((p) => p.date);
+      await prisma.mealRecord.updateMany({
+        where: {
+          isFinalized: false,
+          ...(overrideDates.length > 0 ? { date: { notIn: overrideDates } } : {}),
+        },
+        data: { unitPricePoisha: updated.defaultMealPricePoisha },
+      });
+
       await logActivity({
         actorId: admin.id,
         action: "UPDATE_DEFAULT_PRICE",

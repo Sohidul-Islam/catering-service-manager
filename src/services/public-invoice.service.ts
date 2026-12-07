@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { prisma } from "@/lib/prisma";
 import { logActivity } from "./activity.service";
+import { getSettings } from "./schedule.service";
 
 export function buildPublicInvoiceUrl(token: string, origin?: string): string {
   const base = (origin || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3001").replace(
@@ -98,24 +99,26 @@ export async function regeneratePublicInvoiceToken(invoiceId: string, actorId: s
  * passwords, auth tokens, or admin metadata.
  */
 export async function getPublicInvoiceByToken(token: string) {
-  const record = await prisma.publicInvoiceToken.findUnique({
-    where: { token },
-    include: {
-      invoice: {
-        include: {
-          user: {
-            select: { name: true, email: true, mealStartDate: true },
-          },
-          items: {
-            orderBy: { date: "asc" },
-          },
-          payments: {
-            orderBy: { paidAt: "asc" },
-            include: {
-              allocations: {
-                include: {
-                  invoiceItem: {
-                    select: { date: true },
+  const [record, settings] = await Promise.all([
+    prisma.publicInvoiceToken.findUnique({
+      where: { token },
+      include: {
+        invoice: {
+          include: {
+            user: {
+              select: { name: true, email: true, mealStartDate: true },
+            },
+            items: {
+              orderBy: { date: "asc" },
+            },
+            payments: {
+              orderBy: { paidAt: "asc" },
+              include: {
+                allocations: {
+                  include: {
+                    invoiceItem: {
+                      select: { date: true },
+                    },
                   },
                 },
               },
@@ -123,8 +126,9 @@ export async function getPublicInvoiceByToken(token: string) {
           },
         },
       },
-    },
-  });
+    }),
+    getSettings(),
+  ]);
 
   if (!record || record.revokedAt) {
     return null;
@@ -132,11 +136,13 @@ export async function getPublicInvoiceByToken(token: string) {
 
   const inv = record.invoice;
   const outstandingPoisha = Math.max(0, inv.totalAmountPoisha - inv.paidAmountPoisha);
+  const creditPoisha = Math.max(0, inv.paidAmountPoisha - inv.totalAmountPoisha);
   const allItemDates = inv.items.map((i) => i.date);
   const participationStart = allItemDates[0] ?? inv.user.mealStartDate ?? null;
   const participationEnd = allItemDates[allItemDates.length - 1] ?? null;
 
   return {
+    organizationName: settings.organizationName,
     invoiceNumber: inv.invoiceNumber,
     year: inv.year,
     month: inv.month,
@@ -145,6 +151,7 @@ export async function getPublicInvoiceByToken(token: string) {
     totalAmountPoisha: inv.totalAmountPoisha,
     paidAmountPoisha: inv.paidAmountPoisha,
     outstandingPoisha,
+    creditPoisha,
     participationStart,
     participationEnd,
     generatedAt: inv.generatedAt.toISOString(),
