@@ -156,15 +156,19 @@ export async function recordPayment(input: RecordPaymentInput) {
     });
 
     if (itemAllocations.length > 0) {
+      const allocationRows: {
+        paymentId: string;
+        invoiceItemId: string | null;
+        amountPoisha: number;
+      }[] = [];
       let allocatedSum = 0;
+
       for (const alloc of itemAllocations) {
         allocatedSum += alloc.amountPoisha;
-        await tx.paymentAllocation.create({
-          data: {
-            paymentId: payment.id,
-            invoiceItemId: alloc.invoiceItemId,
-            amountPoisha: alloc.amountPoisha,
-          },
+        allocationRows.push({
+          paymentId: payment.id,
+          invoiceItemId: alloc.invoiceItemId,
+          amountPoisha: alloc.amountPoisha,
         });
         await tx.invoiceItem.update({
           where: { id: alloc.invoiceItemId },
@@ -174,16 +178,17 @@ export async function recordPayment(input: RecordPaymentInput) {
           },
         });
       }
+
       const unallocatedRemaining = finalAmountPoisha - allocatedSum;
       if (unallocatedRemaining > 0) {
-        await tx.paymentAllocation.create({
-          data: {
-            paymentId: payment.id,
-            invoiceItemId: null,
-            amountPoisha: unallocatedRemaining,
-          },
+        allocationRows.push({
+          paymentId: payment.id,
+          invoiceItemId: null,
+          amountPoisha: unallocatedRemaining,
         });
       }
+
+      await tx.paymentAllocation.createMany({ data: allocationRows });
     } else {
       // General unallocated partial payment against invoice balance
       await tx.paymentAllocation.create({
@@ -225,7 +230,7 @@ export async function recordPayment(input: RecordPaymentInput) {
     });
 
     return { payment, invoice: updatedInvoice };
-  });
+  }, { timeout: 15000 });
 }
 
 /**
@@ -301,5 +306,5 @@ export async function deletePayment(paymentId: string, actorId: string) {
       amountPoisha: payment.amountPoisha,
       invoice: updatedInvoice,
     };
-  });
+  }, { timeout: 15000 });
 }

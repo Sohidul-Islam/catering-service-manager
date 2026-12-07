@@ -233,7 +233,7 @@ export async function generateMonthlyInvoices(
       });
 
       return nextInvoice;
-    });
+    }, { timeout: 15000 });
 
     generatedInvoices.push(updated);
   }
@@ -242,6 +242,8 @@ export async function generateMonthlyInvoices(
 }
 
 export async function recalculateInvoiceFromMeals(invoiceId: string, actorId: string) {
+  const settings = await getSettings();
+
   return prisma.$transaction(async (tx) => {
     const invoice = await tx.invoice.findUnique({
       where: { id: invoiceId },
@@ -255,8 +257,7 @@ export async function recalculateInvoiceFromMeals(invoiceId: string, actorId: st
     const startDate = dates[0];
     const endDate = dates[dates.length - 1];
 
-    const [settings, holidays, records] = await Promise.all([
-      getSettings(),
+    const [holidays, records] = await Promise.all([
       tx.holiday.findMany({
         where: { date: { gte: startDate, lte: endDate } },
       }),
@@ -277,42 +278,58 @@ export async function recalculateInvoiceFromMeals(invoiceId: string, actorId: st
     );
 
     const previousTotalPoisha = invoice.totalAmountPoisha;
+    const itemsToCreate: Prisma.InvoiceItemCreateManyInput[] = [];
+    const unfinalizedIds: string[] = [];
 
     for (const rec of records) {
+      if (!rec.isFinalized) {
+        unfinalizedIds.push(rec.id);
+      }
+
       const itemTotal = rec.quantity * rec.unitPricePoisha;
       const existingItem = existingItemsByRecord.get(rec.id);
 
       if (existingItem) {
-        await tx.invoiceItem.update({
-          where: { id: existingItem.id },
-          data: {
-            quantity: rec.quantity,
-            unitPricePoisha: rec.unitPricePoisha,
-            totalAmountPoisha: itemTotal,
-            isPaid: itemTotal === 0 ? true : existingItem.paidAmountPoisha >= itemTotal,
-          },
-        });
+        const nextIsPaid = itemTotal === 0 ? true : existingItem.paidAmountPoisha >= itemTotal;
+        if (
+          existingItem.quantity !== rec.quantity ||
+          existingItem.unitPricePoisha !== rec.unitPricePoisha ||
+          existingItem.totalAmountPoisha !== itemTotal ||
+          existingItem.isPaid !== nextIsPaid
+        ) {
+          await tx.invoiceItem.update({
+            where: { id: existingItem.id },
+            data: {
+              quantity: rec.quantity,
+              unitPricePoisha: rec.unitPricePoisha,
+              totalAmountPoisha: itemTotal,
+              isPaid: nextIsPaid,
+            },
+          });
+        }
       } else {
-        await tx.invoiceItem.create({
-          data: {
-            invoiceId: invoice.id,
-            mealRecordId: rec.id,
-            date: rec.date,
-            quantity: rec.quantity,
-            unitPricePoisha: rec.unitPricePoisha,
-            totalAmountPoisha: itemTotal,
-            paidAmountPoisha: 0,
-            isPaid: itemTotal === 0,
-          },
+        itemsToCreate.push({
+          invoiceId: invoice.id,
+          mealRecordId: rec.id,
+          date: rec.date,
+          quantity: rec.quantity,
+          unitPricePoisha: rec.unitPricePoisha,
+          totalAmountPoisha: itemTotal,
+          paidAmountPoisha: 0,
+          isPaid: itemTotal === 0,
         });
       }
+    }
 
-      if (!rec.isFinalized) {
-        await tx.mealRecord.update({
-          where: { id: rec.id },
-          data: { isFinalized: true },
-        });
-      }
+    if (itemsToCreate.length > 0) {
+      await tx.invoiceItem.createMany({ data: itemsToCreate });
+    }
+
+    if (unfinalizedIds.length > 0) {
+      await tx.mealRecord.updateMany({
+        where: { id: { in: unfinalizedIds } },
+        data: { isFinalized: true },
+      });
     }
 
     const updated = await recalculateInvoice(invoice.id, tx);
@@ -329,7 +346,7 @@ export async function recalculateInvoiceFromMeals(invoiceId: string, actorId: st
     });
 
     return updated;
-  });
+  }, { timeout: 15000 });
 }
 
 export async function deleteInvoice(invoiceId: string, actorId: string) {
