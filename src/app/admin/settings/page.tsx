@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { KeyRound, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input, Label } from "@/components/ui/input";
+import { Input, Label, Textarea } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { poishaToBdt } from "@/lib/money";
 import { invalidateCalendarCache } from "@/lib/calendar-cache";
@@ -19,6 +19,8 @@ export default function AdminSettingsPage() {
   const [deadlineMinute, setDeadlineMinute] = useState("50");
   const [maxMealQty, setMaxMealQty] = useState("");
   const [weekendDays, setWeekendDays] = useState("6,0");
+  const [paymentGroupUrl, setPaymentGroupUrl] = useState("");
+  const [paymentInstructions, setPaymentInstructions] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -42,6 +44,8 @@ export default function AdminSettingsPage() {
         setDeadlineMinute(String(s.deadlineMinute));
         setMaxMealQty(s.maxMealQty != null ? String(s.maxMealQty) : "");
         setWeekendDays(s.weekendDays);
+        setPaymentGroupUrl(s.paymentGroupUrl ?? "");
+        setPaymentInstructions(s.paymentInstructions ?? "");
 
         if (meRes.ok) {
           const meJson = await meRes.json();
@@ -70,6 +74,8 @@ export default function AdminSettingsPage() {
           deadlineMinute: Number(deadlineMinute),
           maxMealQty: maxMealQty.trim() ? Number(maxMealQty) : null,
           weekendDays,
+          paymentGroupUrl: paymentGroupUrl.trim() || null,
+          paymentInstructions: paymentInstructions.trim() || null,
         }),
       });
       const json = await res.json();
@@ -214,6 +220,35 @@ export default function AdminSettingsPage() {
                   onChange={(e) => setWeekendDays(e.target.value)}
                   className="mt-1"
                 />
+              </div>
+
+              <div className="border-t border-slate-100 pt-4 space-y-4">
+                <div>
+                  <Label htmlFor="s-pay-group">Payment Proof Group Link (WhatsApp / Telegram / Messenger)</Label>
+                  <Input
+                    id="s-pay-group"
+                    type="url"
+                    placeholder="https://chat.whatsapp.com/..."
+                    value={paymentGroupUrl}
+                    onChange={(e) => setPaymentGroupUrl(e.target.value)}
+                    className="mt-1"
+                  />
+                  <p className="text-xs text-slate-500 mt-1">
+                    Guests open this group link to share their payment screenshot before confirming payment (no file upload required on the site).
+                  </p>
+                </div>
+
+                <div>
+                  <Label htmlFor="s-pay-info">Payment Instructions (bKash / Nagad / Bank Details)</Label>
+                  <Textarea
+                    id="s-pay-info"
+                    rows={3}
+                    placeholder="e.g. bKash Personal: 01XXXXXXXXX, Bank Account: ..."
+                    value={paymentInstructions}
+                    onChange={(e) => setPaymentInstructions(e.target.value)}
+                    className="mt-1"
+                  />
+                </div>
               </div>
 
               <div className="pt-2">

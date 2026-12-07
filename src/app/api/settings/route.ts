@@ -15,6 +15,8 @@ const settingsSchema = z.object({
   deadlineMinute: z.number().int().min(0).max(59),
   maxMealQty: z.number().int().min(1).nullable().optional(),
   weekendDays: z.string(),
+  paymentGroupUrl: z.string().max(500).nullable().optional(),
+  paymentInstructions: z.string().max(1000).nullable().optional(),
 });
 
 export async function GET() {
@@ -44,6 +46,12 @@ export async function PATCH(req: NextRequest) {
         deadlineMinute: data.deadlineMinute,
         maxMealQty: data.maxMealQty ?? null,
         weekendDays: data.weekendDays,
+        ...(data.paymentGroupUrl !== undefined
+          ? { paymentGroupUrl: data.paymentGroupUrl?.trim() || null }
+          : {}),
+        ...(data.paymentInstructions !== undefined
+          ? { paymentInstructions: data.paymentInstructions?.trim() || null }
+          : {}),
       },
     });
 

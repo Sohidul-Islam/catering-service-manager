@@ -26,16 +26,34 @@ interface GuestPayment {
   allocations: { invoiceItem: { date: string } | null }[];
 }
 
+interface GuestPaymentRequest {
+  id: string;
+  amountPoisha: number;
+  method: string;
+  paymentType: string;
+  reference: string | null;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  reviewNote: string | null;
+  createdAt: string;
+  invoice: { invoiceNumber: string };
+}
+
 export default function GuestPaymentsPage() {
   const [payments, setPayments] = useState<GuestPayment[]>([]);
+  const [requests, setRequests] = useState<GuestPaymentRequest[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch("/api/payments")
-      .then(async (res) => {
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || "Failed to load payments");
-        setPayments(json.payments);
+    Promise.all([fetch("/api/payments"), fetch("/api/payment-requests")])
+      .then(async ([payRes, reqRes]) => {
+        const payJson = await payRes.json();
+        if (!payRes.ok) throw new Error(payJson.error || "Failed to load payments");
+        setPayments(payJson.payments);
+
+        if (reqRes.ok) {
+          const reqJson = await reqRes.json();
+          setRequests(reqJson.requests ?? []);
+        }
       })
       .catch((err) => toast.error(err instanceof Error ? err.message : "Failed"))
       .finally(() => setLoading(false));
@@ -50,7 +68,76 @@ export default function GuestPaymentsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Payments ({payments.length})</CardTitle>
+          <CardTitle>Payment Verification Requests ({requests.length})</CardTitle>
+          <CardDescription>
+            Status of payment confirmations you submitted after sharing screenshots in the group
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <TableSkeleton rows={3} label="Loading verification requests..." />
+          ) : requests.length === 0 ? (
+            <p className="text-sm text-slate-500 py-4 text-center">
+              No payment verification requests submitted yet. Go to My Invoices to confirm a payment.
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Submitted</TableHead>
+                  <TableHead>Invoice</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Method</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Admin Message</TableHead>
+                  <TableHead className="text-right">Amount</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {requests.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="text-xs">
+                      {new Date(r.createdAt).toLocaleDateString()}
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{r.invoice.invoiceNumber}</TableCell>
+                    <TableCell>
+                      <Badge variant="info">{r.paymentType.replace("_", " ")}</Badge>
+                    </TableCell>
+                    <TableCell className="text-xs">{r.method.replace("_", " ")}</TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          r.status === "APPROVED"
+                            ? "success"
+                            : r.status === "REJECTED"
+                            ? "danger"
+                            : "warning"
+                        }
+                      >
+                        {r.status === "PENDING"
+                          ? "Pending Verification"
+                          : r.status === "APPROVED"
+                          ? "Approved"
+                          : "Rejected"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs text-slate-600 max-w-xs">
+                      {r.reviewNote || "—"}
+                    </TableCell>
+                    <TableCell className="text-right font-semibold text-slate-900">
+                      {formatBDT(r.amountPoisha)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Recorded Payments ({payments.length})</CardTitle>
           <CardDescription>Includes full, partial, and selected-date allocations</CardDescription>
         </CardHeader>
         <CardContent>

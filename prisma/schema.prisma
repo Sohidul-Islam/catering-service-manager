@@ -54,6 +54,12 @@ enum PaymentType {
   SELECTED_DATES
 }
 
+enum PaymentVerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum EmailType {
   GUEST_INVITATION
   MEAL_CONFIRMATION
@@ -113,8 +119,10 @@ model User {
   createdPublicTokens    PublicInvoiceToken[]
   mealRuleHistories          MealRuleHistory[]       @relation("GuestMealRules")
   changedMealRules           MealRuleHistory[]       @relation("ChangerMealRules")
-  passwordResetTokens        PasswordResetToken[]    @relation("GuestPasswordResetTokens")
-  createdPasswordResetTokens PasswordResetToken[]    @relation("CreatedPasswordResetTokens")
+  passwordResetTokens        PasswordResetToken[]        @relation("GuestPasswordResetTokens")
+  createdPasswordResetTokens PasswordResetToken[]        @relation("CreatedPasswordResetTokens")
+  paymentVerificationRequests PaymentVerificationRequest[] @relation("GuestPaymentRequests")
+  reviewedPaymentRequests     PaymentVerificationRequest[] @relation("ReviewerPaymentRequests")
 }
 
 model Invitation {
@@ -136,8 +144,10 @@ model OrganizationSettings {
   deadlineHour          Int      @default(23)
   deadlineMinute        Int      @default(50)
   maxMealQty            Int?
-  weekendDays           String   @default("6,0")
-  updatedAt             DateTime @updatedAt
+  weekendDays            String   @default("6,0")
+  paymentGroupUrl        String?
+  paymentInstructions    String?
+  updatedAt              DateTime @updatedAt
 }
 
 model MonthlyMealSchedule {
@@ -235,8 +245,9 @@ model Invoice {
   user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   items        InvoiceItem[]
   payments     Payment[]
-  publicTokens PublicInvoiceToken[]
-  emailLogs    EmailLog[]
+  publicTokens               PublicInvoiceToken[]
+  emailLogs                  EmailLog[]
+  paymentVerificationRequests PaymentVerificationRequest[]
 
   @@unique([userId, year, month])
 }
@@ -276,8 +287,9 @@ model Payment {
   invoice     Invoice             @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   user        User                @relation("GuestPayments", fields: [userId], references: [id], onDelete: Cascade)
   recordedBy  User?               @relation("RecorderPayments", fields: [recordedById], references: [id], onDelete: SetNull)
-  allocations PaymentAllocation[]
-  emailLogs   EmailLog[]
+  allocations         PaymentAllocation[]
+  emailLogs           EmailLog[]
+  verificationRequest PaymentVerificationRequest?
 
   @@index([invoiceId])
   @@index([userId])
@@ -402,4 +414,32 @@ model PasswordResetToken {
 
   @@index([userId])
   @@index([expiresAt])
+}
+
+model PaymentVerificationRequest {
+  id                String                    @id @default(cuid())
+  invoiceId         String
+  userId            String
+  amountPoisha      Int
+  paymentType       PaymentType               @default(FULL)
+  method            PaymentMethod             @default(BANK_TRANSFER)
+  reference         String?
+  guestNote         String?
+  sharedInGroup     Boolean                   @default(true)
+  status            PaymentVerificationStatus @default(PENDING)
+  reviewedById      String?
+  reviewedAt        DateTime?
+  reviewNote        String?
+  recordedPaymentId String?                   @unique
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
+
+  invoice         Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  user            User     @relation("GuestPaymentRequests", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy      User?    @relation("ReviewerPaymentRequests", fields: [reviewedById], references: [id], onDelete: SetNull)
+  recordedPayment Payment? @relation(fields: [recordedPaymentId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([invoiceId])
+  @@index([userId])
 }

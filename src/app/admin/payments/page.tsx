@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Mail, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { CheckCircle2, Clock, ExternalLink, Mail, Plus, RotateCcw, Search, ShieldCheck, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -60,6 +60,31 @@ interface UnpaidInvoice {
   }[];
 }
 
+interface VerificationRequestRow {
+  id: string;
+  invoiceId: string;
+  amountPoisha: number;
+  method: "CASH" | "BANK_TRANSFER" | "OTHER";
+  paymentType: "FULL" | "PARTIAL" | "SELECTED_DATES";
+  reference: string | null;
+  guestNote: string | null;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  reviewNote: string | null;
+  createdAt: string;
+  reviewedAt: string | null;
+  user: { id: string; name: string; email: string };
+  invoice: {
+    id: string;
+    invoiceNumber: string;
+    year: number;
+    month: number;
+    totalAmountPoisha: number;
+    paidAmountPoisha: number;
+    status: string;
+  };
+  reviewedBy: { id: string; name: string } | null;
+}
+
 export default function AdminPaymentsPage() {
   const paymentsSchema = useMemo(
     () => ({
@@ -79,8 +104,19 @@ export default function AdminPaymentsPage() {
 
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [invoices, setInvoices] = useState<UnpaidInvoice[]>([]);
+  const [verificationRequests, setVerificationRequests] = useState<VerificationRequestRow[]>([]);
+  const [paymentGroupUrl, setPaymentGroupUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
+
+  // Verify guest payment modal state
+  const [verifyTarget, setVerifyTarget] = useState<VerificationRequestRow | null>(null);
+  const [verifyType, setVerifyType] = useState<"FULL" | "PARTIAL">("FULL");
+  const [verifyMethod, setVerifyMethod] = useState<"CASH" | "BANK_TRANSFER" | "OTHER">("BANK_TRANSFER");
+  const [verifyAmountBdt, setVerifyAmountBdt] = useState("");
+  const [verifyReference, setVerifyReference] = useState("");
+  const [verifyNote, setVerifyNote] = useState("");
+  const [verifying, setVerifying] = useState(false);
 
   // Payment form
   const [selectedInvoiceId, setSelectedInvoiceId] = useState("");
@@ -147,9 +183,11 @@ export default function AdminPaymentsPage() {
   async function loadData() {
     setLoading(true);
     try {
-      const [payRes, invRes] = await Promise.all([
+      const [payRes, invRes, reqRes, setRes] = await Promise.all([
         fetch("/api/payments"),
         fetch("/api/invoices"),
+        fetch("/api/payment-requests"),
+        fetch("/api/settings"),
       ]);
       const payJson = await payRes.json();
       const invJson = await invRes.json();
@@ -157,6 +195,14 @@ export default function AdminPaymentsPage() {
       if (!invRes.ok) throw new Error(invJson.error || "Failed to load invoices");
 
       setPayments(payJson.payments);
+      if (reqRes.ok) {
+        const reqJson = await reqRes.json();
+        setVerificationRequests(reqJson.requests ?? []);
+      }
+      if (setRes.ok) {
+        const setJson = await setRes.json();
+        setPaymentGroupUrl(setJson.settings?.paymentGroupUrl ?? null);
+      }
       const openInvoices = (invJson.invoices as UnpaidInvoice[]).filter(
         (i) => i.totalAmountPoisha - i.paidAmountPoisha > 0
       );
@@ -257,6 +303,60 @@ export default function AdminPaymentsPage() {
     }
   }
 
+  function openVerifyModal(reqRow: VerificationRequestRow) {
+    setVerifyTarget(reqRow);
+    setVerifyType(reqRow.paymentType === "PARTIAL" ? "PARTIAL" : "FULL");
+    setVerifyMethod(reqRow.method);
+    setVerifyAmountBdt(poishaToBdt(reqRow.amountPoisha).toFixed(2));
+    setVerifyReference(reqRow.reference ?? "");
+    setVerifyNote("");
+  }
+
+  async function handleReviewRequest(action: "APPROVE" | "REJECT") {
+    if (!verifyTarget) return;
+    setVerifying(true);
+    try {
+      const payload: Record<string, unknown> = {
+        action,
+        reviewNote: verifyNote.trim() || undefined,
+      };
+      if (action === "APPROVE") {
+        payload.paymentType = verifyType;
+        payload.method = verifyMethod;
+        payload.reference = verifyReference.trim() || undefined;
+        if (verifyType === "PARTIAL") {
+          payload.amountBdt = Number(verifyAmountBdt);
+        }
+      }
+
+      const res = await fetch(`/api/payment-requests/${verifyTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Review action failed");
+
+      toast.success(
+        action === "APPROVE"
+          ? "Payment approved and recorded on invoice."
+          : "Payment verification request rejected."
+      );
+      setVerifyTarget(null);
+      invalidateDashboardCache();
+      await loadData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Review failed");
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  const pendingRequestCount = useMemo(
+    () => verificationRequests.filter((r) => r.status === "PENDING").length,
+    [verificationRequests]
+  );
+
   const filteredPayments = useMemo(() => {
     const q = search.trim().toLowerCase();
     return payments.filter((p) => {
@@ -287,6 +387,115 @@ export default function AdminPaymentsPage() {
           <Plus className="h-4 w-4" /> Record Payment
         </Button>
       </div>
+
+      {/* Guest Payment Verification Requests */}
+      <Card>
+        <CardHeader className="flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <CardTitle>Guest Payment Verifications</CardTitle>
+              {pendingRequestCount > 0 && (
+                <Badge variant="warning" className="gap-1">
+                  <Clock className="h-3 w-3" /> {pendingRequestCount} Pending
+                </Badge>
+              )}
+            </div>
+            <CardDescription>
+              Check the group screenshot and your cash-in, then approve as Full or Partial payment
+            </CardDescription>
+          </div>
+          {paymentGroupUrl && (
+            <a
+              href={paymentGroupUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+            >
+              <ExternalLink className="h-3.5 w-3.5" /> Open Payment Group
+            </a>
+          )}
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <TableSkeleton rows={3} label="Loading payment verifications..." />
+          ) : verificationRequests.length === 0 ? (
+            <p className="text-sm text-slate-500 py-4 text-center">
+              No guest payment verification requests yet.
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Submitted</TableHead>
+                  <TableHead>Guest</TableHead>
+                  <TableHead>Invoice</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Method</TableHead>
+                  <TableHead>Reference / Note</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Claimed</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {verificationRequests.map((reqRow) => (
+                  <TableRow key={reqRow.id}>
+                    <TableCell className="text-xs">
+                      {new Date(reqRow.createdAt).toLocaleDateString()}
+                    </TableCell>
+                    <TableCell>
+                      <Link
+                        href={`/admin/guests/${reqRow.user.id}`}
+                        className="font-medium text-slate-900 hover:text-blue-600 hover:underline"
+                      >
+                        {reqRow.user.name}
+                      </Link>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">{reqRow.invoice.invoiceNumber}</TableCell>
+                    <TableCell>
+                      <Badge variant="info">{reqRow.paymentType.replace("_", " ")}</Badge>
+                    </TableCell>
+                    <TableCell className="text-xs">{reqRow.method.replace("_", " ")}</TableCell>
+                    <TableCell className="text-xs text-slate-600 max-w-xs">
+                      <div>{reqRow.reference || "—"}</div>
+                      {reqRow.guestNote && (
+                        <div className="text-[11px] text-slate-500 truncate">{reqRow.guestNote}</div>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          reqRow.status === "APPROVED"
+                            ? "success"
+                            : reqRow.status === "REJECTED"
+                            ? "danger"
+                            : "warning"
+                        }
+                      >
+                        {reqRow.status}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-right font-bold text-slate-900">
+                      {formatBDT(reqRow.amountPoisha)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {reqRow.status === "PENDING" ? (
+                        <Button size="sm" onClick={() => openVerifyModal(reqRow)}>
+                          <ShieldCheck className="h-3.5 w-3.5" /> Verify
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-slate-400">
+                          {reqRow.reviewedBy?.name || "Reviewed"}
+                        </span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader className="flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -592,6 +801,158 @@ export default function AdminPaymentsPage() {
         sending={sendingEmail}
         onConfirmSend={handleSendReceipt}
       />
+
+      {/* Verify Guest Payment Dialog */}
+      <Dialog
+        open={Boolean(verifyTarget)}
+        onClose={() => setVerifyTarget(null)}
+        title={
+          verifyTarget
+            ? `Verify Payment — ${verifyTarget.invoice.invoiceNumber}`
+            : ""
+        }
+        description="Check the screenshot in your group and confirm cash-in before recording as Full or Partial payment."
+        maxWidthClass="max-w-lg"
+      >
+        {verifyTarget && (() => {
+          const invoiceDuePoisha = Math.max(
+            0,
+            verifyTarget.invoice.totalAmountPoisha - verifyTarget.invoice.paidAmountPoisha
+          );
+          return (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900">
+                    Guest: {verifyTarget.user.name} ({verifyTarget.user.email})
+                  </span>
+                  {paymentGroupUrl && (
+                    <a
+                      href={paymentGroupUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline"
+                    >
+                      <ExternalLink className="h-3 w-3" /> Check Group Screenshot
+                    </a>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-slate-600">
+                  <div>Invoice Due: <strong className="text-slate-900">{formatBDT(invoiceDuePoisha)}</strong></div>
+                  <div>Guest Claimed: <strong className="text-slate-900">{formatBDT(verifyTarget.amountPoisha)}</strong></div>
+                </div>
+                {verifyTarget.guestNote && (
+                  <p className="text-slate-700 bg-white rounded border border-slate-200 p-2">
+                    Guest Note: {verifyTarget.guestNote}
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <Label htmlFor="vp-type">Record As</Label>
+                  <Select
+                    id="vp-type"
+                    value={verifyType}
+                    onChange={(e) => {
+                      const val = e.target.value as "FULL" | "PARTIAL";
+                      setVerifyType(val);
+                      if (val === "FULL") {
+                        setVerifyAmountBdt(poishaToBdt(invoiceDuePoisha).toFixed(2));
+                      }
+                    }}
+                    className="mt-1"
+                  >
+                    <option value="FULL">Full Payment ({formatBDT(invoiceDuePoisha)})</option>
+                    <option value="PARTIAL">Partial Payment</option>
+                  </Select>
+                </div>
+
+                <div>
+                  <Label htmlFor="vp-method">Confirmed Method</Label>
+                  <Select
+                    id="vp-method"
+                    value={verifyMethod}
+                    onChange={(e) =>
+                      setVerifyMethod(e.target.value as "CASH" | "BANK_TRANSFER" | "OTHER")
+                    }
+                    className="mt-1"
+                  >
+                    <option value="BANK_TRANSFER">Bank / Mobile Transfer</option>
+                    <option value="CASH">Cash</option>
+                    <option value="OTHER">Other</option>
+                  </Select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <Label htmlFor="vp-amount">
+                    Verified Amount (BDT)
+                  </Label>
+                  <Input
+                    id="vp-amount"
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    max={poishaToBdt(invoiceDuePoisha)}
+                    required
+                    readOnly={verifyType === "FULL"}
+                    value={verifyAmountBdt}
+                    onChange={(e) => setVerifyAmountBdt(e.target.value)}
+                    className={`mt-1 ${verifyType === "FULL" ? "bg-slate-50 text-slate-600" : ""}`}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="vp-ref">Reference / TXN ID</Label>
+                  <Input
+                    id="vp-ref"
+                    value={verifyReference}
+                    onChange={(e) => setVerifyReference(e.target.value)}
+                    placeholder="TXN ID / Receipt #"
+                    className="mt-1"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <Label htmlFor="vp-note">Message to Guest / Note</Label>
+                <Textarea
+                  id="vp-note"
+                  rows={2}
+                  value={verifyNote}
+                  onChange={(e) => setVerifyNote(e.target.value)}
+                  placeholder="e.g. Verified bKash cash-in and approved."
+                  className="mt-1"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setVerifyTarget(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="text-red-600 border-red-200 hover:bg-red-50"
+                  disabled={verifying}
+                  onClick={() => handleReviewRequest("REJECT")}
+                >
+                  <XCircle className="h-4 w-4" /> Reject
+                </Button>
+                <Button
+                  type="button"
+                  disabled={verifying}
+                  onClick={() => handleReviewRequest("APPROVE")}
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {verifying ? "Processing..." : "Approve & Record Payment"}
+                </Button>
+              </div>
+            </div>
+          );
+        })()}
+      </Dialog>
     </div>
   );
 }
