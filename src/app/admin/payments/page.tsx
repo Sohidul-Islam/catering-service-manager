@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, Clock, ExternalLink, Mail, Plus, RotateCcw, Search, ShieldCheck, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, ExternalLink, Eye, Mail, Plus, RotateCcw, Search, ShieldCheck, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,7 +37,13 @@ interface PaymentRow {
   allocations: {
     id: string;
     amountPoisha: number;
-    invoiceItem: { id: string; date: string } | null;
+    invoiceItem: {
+      id: string;
+      date: string;
+      quantity?: number;
+      unitPricePoisha?: number;
+      totalAmountPoisha?: number;
+    } | null;
   }[];
 }
 
@@ -148,6 +154,7 @@ export default function AdminPaymentsPage() {
   const [deleteRequestTarget, setDeleteRequestTarget] = useState<VerificationRequestRow | null>(null);
   const [bulkDeleteRequestsOpen, setBulkDeleteRequestsOpen] = useState(false);
   const [bulkDeletingRequests, setBulkDeletingRequests] = useState(false);
+  const [receiptTarget, setReceiptTarget] = useState<PaymentRow | null>(null);
 
   async function openReceiptPreview(paymentId: string) {
     setEmailPaymentId(paymentId);
@@ -715,7 +722,6 @@ export default function AdminPaymentsPage() {
                   <TableHead>Invoice</TableHead>
                   <TableHead>Type</TableHead>
                   <TableHead>Method</TableHead>
-                  <TableHead>Allocated Dates</TableHead>
                   <TableHead className="text-right">Amount</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -748,17 +754,18 @@ export default function AdminPaymentsPage() {
                       <Badge variant="info">{p.paymentType.replace("_", " ")}</Badge>
                     </TableCell>
                     <TableCell className="text-xs">{p.method.replace("_", " ")}</TableCell>
-                    <TableCell className="text-xs text-slate-600 max-w-xs">
-                      {p.allocations
-                        .map((a) => a.invoiceItem?.date)
-                        .filter(Boolean)
-                        .join(", ") || "Invoice Balance"}
-                    </TableCell>
                     <TableCell className="text-right font-bold text-emerald-700">
                       {formatBDT(p.amountPoisha)}
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="inline-flex items-center justify-end gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setReceiptTarget(p)}
+                        >
+                          <Eye className="h-3.5 w-3.5" /> View Receipt
+                        </Button>
                         <Button
                           size="sm"
                           variant="outline"
@@ -1148,6 +1155,103 @@ export default function AdminPaymentsPage() {
             </div>
           );
         })()}
+      </Dialog>
+
+      {/* View Payment Receipt Dialog */}
+      <Dialog
+        open={Boolean(receiptTarget)}
+        onClose={() => setReceiptTarget(null)}
+        title={receiptTarget ? `Payment Receipt — ${receiptTarget.invoice.invoiceNumber}` : ""}
+        description={
+          receiptTarget
+            ? `${receiptTarget.user.name} (${receiptTarget.user.email}) • Paid on ${new Date(
+                receiptTarget.paidAt
+              ).toLocaleDateString()}`
+            : ""
+        }
+        maxWidthClass="max-w-2xl"
+      >
+        {receiptTarget && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-slate-50 p-3 border border-slate-200 text-xs">
+              <div>
+                <p className="text-slate-500">Total Paid</p>
+                <p className="font-bold text-sm text-emerald-700">
+                  {formatBDT(receiptTarget.amountPoisha)}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Type</p>
+                <p className="font-semibold text-slate-900">
+                  {receiptTarget.paymentType.replace("_", " ")}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Method</p>
+                <p className="font-semibold text-slate-900">
+                  {receiptTarget.method.replace("_", " ")}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Reference</p>
+                <p className="font-semibold text-slate-900">{receiptTarget.reference || "—"}</p>
+              </div>
+            </div>
+
+            {receiptTarget.note && (
+              <p className="text-xs text-slate-700 bg-blue-50/70 border border-blue-100 rounded-md p-2.5">
+                <strong>Note:</strong> {receiptTarget.note}
+              </p>
+            )}
+
+            <div>
+              <p className="text-xs font-semibold text-slate-700 mb-2">
+                Paid Meal Dates &amp; Price Breakdown
+              </p>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Meal Date</TableHead>
+                    <TableHead className="text-right">Qty</TableHead>
+                    <TableHead className="text-right">Meal Price</TableHead>
+                    <TableHead className="text-right">Paid Amount</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {receiptTarget.allocations.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={3} className="text-xs text-slate-600">
+                        General Invoice Balance
+                      </TableCell>
+                      <TableCell className="text-right font-semibold text-emerald-700">
+                        {formatBDT(receiptTarget.amountPoisha)}
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    receiptTarget.allocations.map((alloc) => (
+                      <TableRow key={alloc.id}>
+                        <TableCell className="text-xs font-medium text-slate-900">
+                          {alloc.invoiceItem?.date || "Invoice Balance"}
+                        </TableCell>
+                        <TableCell className="text-right text-xs">
+                          {alloc.invoiceItem?.quantity ?? "—"}
+                        </TableCell>
+                        <TableCell className="text-right text-xs">
+                          {alloc.invoiceItem?.unitPricePoisha !== undefined
+                            ? formatBDT(alloc.invoiceItem.unitPricePoisha)
+                            : "—"}
+                        </TableCell>
+                        <TableCell className="text-right font-semibold text-emerald-700">
+                          {formatBDT(alloc.amountPoisha)}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
+        )}
       </Dialog>
     </div>
   );

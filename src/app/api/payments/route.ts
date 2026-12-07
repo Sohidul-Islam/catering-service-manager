@@ -40,7 +40,15 @@ export async function GET(req: NextRequest) {
         recordedBy: { select: { id: true, name: true } },
         allocations: {
           include: {
-            invoiceItem: { select: { id: true, date: true, totalAmountPoisha: true } },
+            invoiceItem: {
+              select: {
+                id: true,
+                date: true,
+                quantity: true,
+                unitPricePoisha: true,
+                totalAmountPoisha: true,
+              },
+            },
           },
         },
       },
