@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Clock, ExternalLink, Eye } from "lucide-react";
+import { CheckCircle2, Clock, Download, ExternalLink, Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,6 +17,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatBDT, poishaToBdt } from "@/lib/money";
+import { downloadInvoicePdf } from "@/lib/pdf-export";
 import { TableSkeleton } from "@/components/ui/loading-state";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { filterCodecs } from "@/lib/url-filters";
@@ -51,6 +52,7 @@ interface PaymentRequestSummary {
 }
 
 interface PaymentSettings {
+  organizationName?: string | null;
   paymentGroupUrl: string | null;
   paymentInstructions: string | null;
 }
@@ -76,7 +78,9 @@ export default function GuestInvoicesPage() {
   const [loading, setLoading] = useState(true);
 
   const [paymentRequests, setPaymentRequests] = useState<PaymentRequestSummary[]>([]);
+  const [guestInfo, setGuestInfo] = useState<{ name: string; email: string } | null>(null);
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>({
+    organizationName: null,
     paymentGroupUrl: null,
     paymentInstructions: null,
   });
@@ -93,9 +97,10 @@ export default function GuestInvoicesPage() {
 
   const loadPaymentMeta = useCallback(async () => {
     try {
-      const [reqRes, setRes] = await Promise.all([
+      const [reqRes, setRes, meRes] = await Promise.all([
         fetch("/api/payment-requests"),
         fetch("/api/settings"),
+        fetch("/api/auth/me"),
       ]);
       if (reqRes.ok) {
         const reqJson = await reqRes.json();
@@ -104,9 +109,16 @@ export default function GuestInvoicesPage() {
       if (setRes.ok) {
         const setJson = await setRes.json();
         setPaymentSettings({
+          organizationName: setJson.settings?.organizationName ?? null,
           paymentGroupUrl: setJson.settings?.paymentGroupUrl ?? null,
           paymentInstructions: setJson.settings?.paymentInstructions ?? null,
         });
+      }
+      if (meRes.ok) {
+        const meJson = await meRes.json();
+        if (meJson.user) {
+          setGuestInfo({ name: meJson.user.name, email: meJson.user.email });
+        }
       }
     } catch {
       // Ignore secondary metadata failures
@@ -290,6 +302,30 @@ export default function GuestInvoicesPage() {
                           <Button size="sm" variant="outline" onClick={() => setSelected(inv)}>
                             <Eye className="h-3.5 w-3.5" /> View
                           </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              const ok = downloadInvoicePdf({
+                                brandName: paymentSettings.organizationName,
+                                invoiceNumber: inv.invoiceNumber,
+                                year: inv.year,
+                                month: inv.month,
+                                status: inv.status,
+                                guestName: guestInfo?.name,
+                                guestEmail: guestInfo?.email,
+                                totalMeals: inv.totalMeals,
+                                totalAmountPoisha: inv.totalAmountPoisha,
+                                paidAmountPoisha: inv.paidAmountPoisha,
+                                items: inv.items,
+                              });
+                              if (!ok) {
+                                toast.error("Please allow pop-ups in your browser to download the PDF.");
+                              }
+                            }}
+                          >
+                            <Download className="h-3.5 w-3.5" /> PDF
+                          </Button>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -346,6 +382,35 @@ export default function GuestInvoicesPage() {
                 ))}
             </TableBody>
           </Table>
+        )}
+        {selected && (
+          <div className="flex justify-end gap-2 border-t border-slate-100 pt-3 mt-4">
+            <Button variant="outline" onClick={() => setSelected(null)}>
+              Close
+            </Button>
+            <Button
+              onClick={() => {
+                const ok = downloadInvoicePdf({
+                  brandName: paymentSettings.organizationName,
+                  invoiceNumber: selected.invoiceNumber,
+                  year: selected.year,
+                  month: selected.month,
+                  status: selected.status,
+                  guestName: guestInfo?.name,
+                  guestEmail: guestInfo?.email,
+                  totalMeals: selected.totalMeals,
+                  totalAmountPoisha: selected.totalAmountPoisha,
+                  paidAmountPoisha: selected.paidAmountPoisha,
+                  items: selected.items,
+                });
+                if (!ok) {
+                  toast.error("Please allow pop-ups in your browser to download the PDF.");
+                }
+              }}
+            >
+              <Download className="h-4 w-4" /> Download PDF
+            </Button>
+          </div>
         )}
       </Dialog>
 

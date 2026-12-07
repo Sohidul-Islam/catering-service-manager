@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Eye } from "lucide-react";
+import { Download, Eye } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,6 +15,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatBDT } from "@/lib/money";
+import { downloadPaymentReceiptPdf } from "@/lib/pdf-export";
 import { TableSkeleton } from "@/components/ui/loading-state";
 import { toast } from "sonner";
 
@@ -55,12 +56,19 @@ interface GuestPaymentRequest {
 export default function GuestPaymentsPage() {
   const [payments, setPayments] = useState<GuestPayment[]>([]);
   const [requests, setRequests] = useState<GuestPaymentRequest[]>([]);
+  const [brandName, setBrandName] = useState<string>("");
+  const [guestInfo, setGuestInfo] = useState<{ name: string; email: string } | null>(null);
   const [receiptTarget, setReceiptTarget] = useState<GuestPayment | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    Promise.all([fetch("/api/payments"), fetch("/api/payment-requests")])
-      .then(async ([payRes, reqRes]) => {
+    Promise.all([
+      fetch("/api/payments"),
+      fetch("/api/payment-requests"),
+      fetch("/api/settings"),
+      fetch("/api/auth/me"),
+    ])
+      .then(async ([payRes, reqRes, setRes, meRes]) => {
         const payJson = await payRes.json();
         if (!payRes.ok) throw new Error(payJson.error || "Failed to load payments");
         setPayments(payJson.payments);
@@ -69,10 +77,39 @@ export default function GuestPaymentsPage() {
           const reqJson = await reqRes.json();
           setRequests(reqJson.requests ?? []);
         }
+        if (setRes.ok) {
+          const setJson = await setRes.json();
+          setBrandName(setJson.settings?.organizationName ?? "");
+        }
+        if (meRes.ok) {
+          const meJson = await meRes.json();
+          if (meJson.user) {
+            setGuestInfo({ name: meJson.user.name, email: meJson.user.email });
+          }
+        }
       })
       .catch((err) => toast.error(err instanceof Error ? err.message : "Failed"))
       .finally(() => setLoading(false));
   }, []);
+
+  function handleDownloadReceipt(payment: GuestPayment) {
+    const ok = downloadPaymentReceiptPdf({
+      brandName,
+      invoiceNumber: payment.invoice.invoiceNumber,
+      paidAt: payment.paidAt,
+      guestName: guestInfo?.name,
+      guestEmail: guestInfo?.email,
+      amountPoisha: payment.amountPoisha,
+      paymentType: payment.paymentType,
+      method: payment.method,
+      reference: payment.reference,
+      note: payment.note,
+      allocations: payment.allocations,
+    });
+    if (!ok) {
+      toast.error("Please allow pop-ups in your browser to download the PDF.");
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -189,9 +226,14 @@ export default function GuestPaymentsPage() {
                       {formatBDT(p.amountPoisha)}
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button size="sm" variant="outline" onClick={() => setReceiptTarget(p)}>
-                        <Eye className="h-3.5 w-3.5" /> View Receipt
-                      </Button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <Button size="sm" variant="outline" onClick={() => setReceiptTarget(p)}>
+                          <Eye className="h-3.5 w-3.5" /> View Receipt
+                        </Button>
+                        <Button size="sm" onClick={() => handleDownloadReceipt(p)}>
+                          <Download className="h-3.5 w-3.5" /> Download PDF
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -290,6 +332,15 @@ export default function GuestPaymentsPage() {
                   )}
                 </TableBody>
               </Table>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <Button variant="outline" onClick={() => setReceiptTarget(null)}>
+                Close
+              </Button>
+              <Button onClick={() => handleDownloadReceipt(receiptTarget)}>
+                <Download className="h-4 w-4" /> Download PDF
+              </Button>
             </div>
           </div>
         )}

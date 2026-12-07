@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
   Eye,
   FilePlus2,
@@ -32,6 +33,7 @@ import {
 } from "@/components/ui/table";
 import { EmailPreviewData, EmailPreviewModal } from "@/components/email/EmailPreviewModal";
 import { formatBDT } from "@/lib/money";
+import { downloadInvoicePdf } from "@/lib/pdf-export";
 import { TableSkeleton } from "@/components/ui/loading-state";
 import { invalidateDashboardCache } from "@/lib/dashboard-cache";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
@@ -96,6 +98,37 @@ export default function AdminInvoicesPage() {
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [brandName, setBrandName] = useState<string>("");
+
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j?.settings?.organizationName) {
+          setBrandName(j.settings.organizationName);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  function handleDownloadInvoicePdf(inv: InvoiceRow) {
+    const ok = downloadInvoicePdf({
+      brandName,
+      invoiceNumber: inv.invoiceNumber,
+      year: inv.year,
+      month: inv.month,
+      status: inv.status,
+      guestName: inv.user.name,
+      guestEmail: inv.user.email,
+      totalMeals: inv.totalMeals,
+      totalAmountPoisha: inv.totalAmountPoisha,
+      paidAmountPoisha: inv.paidAmountPoisha,
+      items: inv.items,
+    });
+    if (!ok) {
+      toast.error("Please allow pop-ups in your browser to download the PDF.");
+    }
+  }
 
   // Email preview state
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -454,6 +487,12 @@ export default function AdminInvoicesPage() {
                       icon: <Eye className="h-3.5 w-3.5" />,
                       onClick: () => setSelectedInvoice(inv),
                     },
+                    {
+                      key: "download-pdf",
+                      label: "Download PDF",
+                      icon: <Download className="h-3.5 w-3.5" />,
+                      onClick: () => handleDownloadInvoicePdf(inv),
+                    },
                     pubUrl
                       ? {
                           key: "copy-link",
@@ -708,7 +747,14 @@ export default function AdminInvoicesPage() {
               </TableBody>
             </Table>
 
-            <div className="flex justify-end border-t border-slate-100 pt-3">
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => handleDownloadInvoicePdf(selectedInvoice)}
+              >
+                <Download className="h-3.5 w-3.5" /> Download PDF
+              </Button>
               <Button
                 size="sm"
                 variant="destructive"

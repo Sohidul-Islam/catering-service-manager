@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, Clock, ExternalLink, Eye, Mail, Plus, RotateCcw, Search, ShieldCheck, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, Download, ExternalLink, Eye, Mail, Plus, RotateCcw, Search, ShieldCheck, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/table";
 import { EmailPreviewData, EmailPreviewModal } from "@/components/email/EmailPreviewModal";
 import { formatBDT, poishaToBdt } from "@/lib/money";
+import { downloadPaymentReceiptPdf } from "@/lib/pdf-export";
 import { toast } from "sonner";
 import { TableSkeleton } from "@/components/ui/loading-state";
 import { invalidateDashboardCache } from "@/lib/dashboard-cache";
@@ -112,6 +113,7 @@ export default function AdminPaymentsPage() {
   const [invoices, setInvoices] = useState<UnpaidInvoice[]>([]);
   const [verificationRequests, setVerificationRequests] = useState<VerificationRequestRow[]>([]);
   const [paymentGroupUrl, setPaymentGroupUrl] = useState<string | null>(null);
+  const [brandName, setBrandName] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -219,6 +221,7 @@ export default function AdminPaymentsPage() {
       if (setRes.ok) {
         const setJson = await setRes.json();
         setPaymentGroupUrl(setJson.settings?.paymentGroupUrl ?? null);
+        setBrandName(setJson.settings?.organizationName ?? "");
       }
       const openInvoices = (invJson.invoices as UnpaidInvoice[]).filter(
         (i) => i.totalAmountPoisha - i.paidAmountPoisha > 0
@@ -1249,6 +1252,34 @@ export default function AdminPaymentsPage() {
                   )}
                 </TableBody>
               </Table>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+              <Button variant="outline" onClick={() => setReceiptTarget(null)}>
+                Close
+              </Button>
+              <Button
+                onClick={() => {
+                  const ok = downloadPaymentReceiptPdf({
+                    brandName,
+                    invoiceNumber: receiptTarget.invoice.invoiceNumber,
+                    paidAt: receiptTarget.paidAt,
+                    guestName: receiptTarget.user.name,
+                    guestEmail: receiptTarget.user.email,
+                    amountPoisha: receiptTarget.amountPoisha,
+                    paymentType: receiptTarget.paymentType,
+                    method: receiptTarget.method,
+                    reference: receiptTarget.reference,
+                    note: receiptTarget.note,
+                    allocations: receiptTarget.allocations,
+                  });
+                  if (!ok) {
+                    toast.error("Please allow pop-ups in your browser to download the PDF.");
+                  }
+                }}
+              >
+                <Download className="h-4 w-4" /> Download PDF
+              </Button>
             </div>
           </div>
         )}
