@@ -2,9 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin, requireAuth } from "@/services/auth.service";
-import { generateMonthlyInvoices } from "@/services/invoice.service";
+import { deleteInvoice, generateMonthlyInvoices } from "@/services/invoice.service";
 import { handleApiError } from "@/lib/api-utils";
 import { InvoiceStatus, Prisma, UserRole } from "@prisma/client";
+
+const bulkDeleteInvoicesSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(200),
+});
 
 const generateSchema = z.object({
   year: z.number().int().min(2020).max(2100),
@@ -115,6 +119,26 @@ export async function POST(req: NextRequest) {
 
     const invoices = await generateMonthlyInvoices(year, month, admin.id);
     return NextResponse.json({ count: invoices.length, invoices });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const admin = await requireAdmin();
+    const body = await req.json();
+    const { ids } = bulkDeleteInvoicesSchema.parse(body);
+
+    const uniqueIds = Array.from(new Set(ids));
+    let deletedCount = 0;
+
+    for (const id of uniqueIds) {
+      const deleted = await deleteInvoice(id, admin.id);
+      if (deleted) deletedCount++;
+    }
+
+    return NextResponse.json({ deletedCount });
   } catch (error) {
     return handleApiError(error);
   }

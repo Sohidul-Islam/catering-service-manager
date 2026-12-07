@@ -93,6 +93,9 @@ export default function AdminInvoicesPage() {
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<InvoiceRow | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   // Email preview state
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -118,6 +121,7 @@ export default function AdminInvoicesPage() {
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || "Failed to load invoices");
         setInvoices(json.invoices);
+        setSelectedInvoiceIds([]);
         setTotal(json.pagination?.total ?? json.invoices.length);
         if (json.pagination?.page && json.pagination.page !== page) {
           setFilter("page", json.pagination.page);
@@ -196,6 +200,42 @@ export default function AdminInvoicesPage() {
       toast.error(err instanceof Error ? err.message : "Failed to delete invoice");
     } finally {
       setDeleting(false);
+    }
+  }
+
+  function toggleInvoiceSelect(id: string) {
+    setSelectedInvoiceIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function toggleAllInvoices() {
+    const pageIds = invoices.map((inv) => inv.id);
+    const allSelected =
+      pageIds.length > 0 && pageIds.every((id) => selectedInvoiceIds.includes(id));
+    setSelectedInvoiceIds(allSelected ? [] : pageIds);
+  }
+
+  async function handleBulkDeleteInvoices() {
+    if (selectedInvoiceIds.length === 0) return;
+    setBulkDeleting(true);
+    try {
+      const res = await fetch("/api/invoices", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedInvoiceIds }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to delete selected invoices");
+      toast.success(`Deleted ${json.deletedCount} invoice(s)`);
+      setSelectedInvoiceIds([]);
+      setBulkDeleteOpen(false);
+      invalidateDashboardCache();
+      await loadInvoices();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete selected invoices");
+    } finally {
+      setBulkDeleting(false);
     }
   }
 
@@ -327,6 +367,15 @@ export default function AdminInvoicesPage() {
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {selectedInvoiceIds.length > 0 && (
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => setBulkDeleteOpen(true)}
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Delete Selected ({selectedInvoiceIds.length})
+              </Button>
+            )}
             <div className="relative">
               <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
@@ -369,6 +418,18 @@ export default function AdminInvoicesPage() {
               <Table>
                 <TableHeader>
                   <TableRow>
+                    <TableHead className="w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible invoices"
+                        checked={
+                          invoices.length > 0 &&
+                          invoices.every((inv) => selectedInvoiceIds.includes(inv.id))
+                        }
+                        onChange={toggleAllInvoices}
+                        className="h-4 w-4 rounded border-slate-300 cursor-pointer"
+                      />
+                    </TableHead>
                     <TableHead>Invoice #</TableHead>
                     <TableHead>Guest</TableHead>
                     <TableHead className="text-right">Meals</TableHead>
@@ -427,6 +488,15 @@ export default function AdminInvoicesPage() {
 
                   return (
                     <TableRow key={inv.id}>
+                      <TableCell>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select invoice ${inv.invoiceNumber}`}
+                          checked={selectedInvoiceIds.includes(inv.id)}
+                          onChange={() => toggleInvoiceSelect(inv.id)}
+                          className="h-4 w-4 rounded border-slate-300 cursor-pointer"
+                        />
+                      </TableCell>
                       <TableCell className="font-mono text-xs font-semibold">
                         {inv.invoiceNumber}
                       </TableCell>
@@ -671,6 +741,17 @@ export default function AdminInvoicesPage() {
         confirmLabel="Delete Invoice"
         variant="destructive"
         loading={deleting}
+      />
+
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        onClose={() => setBulkDeleteOpen(false)}
+        onConfirm={handleBulkDeleteInvoices}
+        title={`Delete ${selectedInvoiceIds.length} Selected Invoice(s)`}
+        description={`Permanently delete ${selectedInvoiceIds.length} selected invoice(s)? Any payments and payment verification requests tied to these invoices will also be deleted, while underlying meal records in the calendar remain intact.`}
+        confirmLabel="Delete Selected"
+        variant="destructive"
+        loading={bulkDeleting}
       />
 
       <ConfirmDialog

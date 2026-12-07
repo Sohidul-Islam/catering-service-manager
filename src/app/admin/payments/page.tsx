@@ -139,6 +139,16 @@ export default function AdminPaymentsPage() {
   const [deleteTarget, setDeleteTarget] = useState<PaymentRow | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Bulk delete payment history & verification requests
+  const [selectedPaymentIds, setSelectedPaymentIds] = useState<string[]>([]);
+  const [bulkDeletePaymentsOpen, setBulkDeletePaymentsOpen] = useState(false);
+  const [bulkDeletingPayments, setBulkDeletingPayments] = useState(false);
+
+  const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([]);
+  const [deleteRequestTarget, setDeleteRequestTarget] = useState<VerificationRequestRow | null>(null);
+  const [bulkDeleteRequestsOpen, setBulkDeleteRequestsOpen] = useState(false);
+  const [bulkDeletingRequests, setBulkDeletingRequests] = useState(false);
+
   async function openReceiptPreview(paymentId: string) {
     setEmailPaymentId(paymentId);
     setPreviewOpen(true);
@@ -357,6 +367,82 @@ export default function AdminPaymentsPage() {
     [verificationRequests]
   );
 
+  function togglePaymentSelect(id: string) {
+    setSelectedPaymentIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function toggleAllFilteredPayments(filtered: PaymentRow[]) {
+    const visibleIds = filtered.map((p) => p.id);
+    const allSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => selectedPaymentIds.includes(id));
+    if (allSelected) {
+      setSelectedPaymentIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedPaymentIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  }
+
+  function toggleRequestSelect(id: string) {
+    setSelectedRequestIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function toggleAllRequests() {
+    const allIds = verificationRequests.map((r) => r.id);
+    const allSelected =
+      allIds.length > 0 && allIds.every((id) => selectedRequestIds.includes(id));
+    setSelectedRequestIds(allSelected ? [] : allIds);
+  }
+
+  async function handleBulkDeletePayments() {
+    if (selectedPaymentIds.length === 0) return;
+    setBulkDeletingPayments(true);
+    try {
+      const res = await fetch("/api/payments", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedPaymentIds }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to delete selected payments");
+      toast.success(`Deleted ${json.deletedCount} payment(s) and updated invoice balances`);
+      setSelectedPaymentIds([]);
+      setBulkDeletePaymentsOpen(false);
+      invalidateDashboardCache();
+      await loadData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete selected payments");
+    } finally {
+      setBulkDeletingPayments(false);
+    }
+  }
+
+  async function handleDeleteRequests(ids: string[]) {
+    if (ids.length === 0) return;
+    setBulkDeletingRequests(true);
+    try {
+      const res = await fetch("/api/payment-requests", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Failed to delete verification requests");
+      toast.success(`Deleted ${json.deletedCount} verification request(s)`);
+      setSelectedRequestIds((prev) => prev.filter((id) => !ids.includes(id)));
+      setDeleteRequestTarget(null);
+      setBulkDeleteRequestsOpen(false);
+      await loadData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete verification requests");
+    } finally {
+      setBulkDeletingRequests(false);
+    }
+  }
+
   const filteredPayments = useMemo(() => {
     const q = search.trim().toLowerCase();
     return payments.filter((p) => {
@@ -404,16 +490,27 @@ export default function AdminPaymentsPage() {
               Check the group screenshot and your cash-in, then approve as Full or Partial payment
             </CardDescription>
           </div>
-          {paymentGroupUrl && (
-            <a
-              href={paymentGroupUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
-            >
-              <ExternalLink className="h-3.5 w-3.5" /> Open Payment Group
-            </a>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedRequestIds.length > 0 && (
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => setBulkDeleteRequestsOpen(true)}
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Delete Selected ({selectedRequestIds.length})
+              </Button>
+            )}
+            {paymentGroupUrl && (
+              <a
+                href={paymentGroupUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> Open Payment Group
+              </a>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
           {loading ? (
@@ -426,6 +523,18 @@ export default function AdminPaymentsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all verification requests"
+                      checked={
+                        verificationRequests.length > 0 &&
+                        verificationRequests.every((r) => selectedRequestIds.includes(r.id))
+                      }
+                      onChange={toggleAllRequests}
+                      className="h-4 w-4 rounded border-slate-300 cursor-pointer"
+                    />
+                  </TableHead>
                   <TableHead>Submitted</TableHead>
                   <TableHead>Guest</TableHead>
                   <TableHead>Invoice</TableHead>
@@ -440,6 +549,15 @@ export default function AdminPaymentsPage() {
               <TableBody>
                 {verificationRequests.map((reqRow) => (
                   <TableRow key={reqRow.id}>
+                    <TableCell>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select verification request for ${reqRow.invoice.invoiceNumber}`}
+                        checked={selectedRequestIds.includes(reqRow.id)}
+                        onChange={() => toggleRequestSelect(reqRow.id)}
+                        className="h-4 w-4 rounded border-slate-300 cursor-pointer"
+                      />
+                    </TableCell>
                     <TableCell className="text-xs">
                       {new Date(reqRow.createdAt).toLocaleDateString()}
                     </TableCell>
@@ -479,15 +597,26 @@ export default function AdminPaymentsPage() {
                       {formatBDT(reqRow.amountPoisha)}
                     </TableCell>
                     <TableCell className="text-right">
-                      {reqRow.status === "PENDING" ? (
-                        <Button size="sm" onClick={() => openVerifyModal(reqRow)}>
-                          <ShieldCheck className="h-3.5 w-3.5" /> Verify
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {reqRow.status === "PENDING" ? (
+                          <Button size="sm" onClick={() => openVerifyModal(reqRow)}>
+                            <ShieldCheck className="h-3.5 w-3.5" /> Verify
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-slate-400 mr-1">
+                            {reqRow.reviewedBy?.name || "Reviewed"}
+                          </span>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200"
+                          title="Delete Verification Request"
+                          onClick={() => setDeleteRequestTarget(reqRow)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
                         </Button>
-                      ) : (
-                        <span className="text-xs text-slate-400">
-                          {reqRow.reviewedBy?.name || "Reviewed"}
-                        </span>
-                      )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -507,6 +636,15 @@ export default function AdminPaymentsPage() {
             <CardDescription>Complete audit trail of all received payments and date allocations</CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {selectedPaymentIds.length > 0 && (
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => setBulkDeletePaymentsOpen(true)}
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Delete Selected ({selectedPaymentIds.length})
+              </Button>
+            )}
             <div className="relative">
               <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
@@ -560,6 +698,18 @@ export default function AdminPaymentsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible payments"
+                      checked={
+                        filteredPayments.length > 0 &&
+                        filteredPayments.every((p) => selectedPaymentIds.includes(p.id))
+                      }
+                      onChange={() => toggleAllFilteredPayments(filteredPayments)}
+                      className="h-4 w-4 rounded border-slate-300 cursor-pointer"
+                    />
+                  </TableHead>
                   <TableHead>Date</TableHead>
                   <TableHead>Guest</TableHead>
                   <TableHead>Invoice</TableHead>
@@ -573,6 +723,15 @@ export default function AdminPaymentsPage() {
               <TableBody>
                 {filteredPayments.map((p) => (
                   <TableRow key={p.id}>
+                    <TableCell>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select payment for ${p.invoice.invoiceNumber}`}
+                        checked={selectedPaymentIds.includes(p.id)}
+                        onChange={() => togglePaymentSelect(p.id)}
+                        className="h-4 w-4 rounded border-slate-300 cursor-pointer"
+                      />
+                    </TableCell>
                     <TableCell className="text-xs">
                       {new Date(p.paidAt).toLocaleDateString()}
                     </TableCell>
@@ -791,6 +950,43 @@ export default function AdminPaymentsPage() {
         confirmLabel="Void Payment"
         variant="destructive"
         loading={deleting}
+      />
+
+      <ConfirmDialog
+        open={bulkDeletePaymentsOpen}
+        onClose={() => setBulkDeletePaymentsOpen(false)}
+        onConfirm={handleBulkDeletePayments}
+        title={`Delete ${selectedPaymentIds.length} Selected Payment(s)`}
+        description={`Permanently delete ${selectedPaymentIds.length} selected payment record(s)? Item allocations will be reversed and parent invoice balances will be recalculated.`}
+        confirmLabel="Delete Selected"
+        variant="destructive"
+        loading={bulkDeletingPayments}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteRequestTarget)}
+        onClose={() => setDeleteRequestTarget(null)}
+        onConfirm={() => deleteRequestTarget && handleDeleteRequests([deleteRequestTarget.id])}
+        title="Delete Verification Request"
+        description={
+          deleteRequestTarget
+            ? `Delete payment verification request for ${deleteRequestTarget.user.name} (${deleteRequestTarget.invoice.invoiceNumber})? Note: If this request was already approved, any recorded payment remains in Payment History unless deleted there.`
+            : ""
+        }
+        confirmLabel="Delete Request"
+        variant="destructive"
+        loading={bulkDeletingRequests}
+      />
+
+      <ConfirmDialog
+        open={bulkDeleteRequestsOpen}
+        onClose={() => setBulkDeleteRequestsOpen(false)}
+        onConfirm={() => handleDeleteRequests(selectedRequestIds)}
+        title={`Delete ${selectedRequestIds.length} Verification Request(s)`}
+        description={`Delete ${selectedRequestIds.length} selected verification request(s)? Approved payment records in Payment History are untouched unless deleted separately.`}
+        confirmLabel="Delete Selected"
+        variant="destructive"
+        loading={bulkDeletingRequests}
       />
 
       <EmailPreviewModal

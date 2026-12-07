@@ -2,10 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin, requireAuth } from "@/services/auth.service";
-import { recordPayment } from "@/services/payment.service";
+import { deletePayment, recordPayment } from "@/services/payment.service";
 import { bdtToPoisha } from "@/lib/money";
 import { handleApiError } from "@/lib/api-utils";
 import { PaymentMethod, PaymentType, UserRole } from "@prisma/client";
+
+const bulkDeletePaymentsSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(200),
+});
 
 const createPaymentSchema = z.object({
   invoiceId: z.string().min(1),
@@ -67,6 +71,26 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json(result, { status: 201 });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const admin = await requireAdmin();
+    const body = await req.json();
+    const { ids } = bulkDeletePaymentsSchema.parse(body);
+
+    const uniqueIds = Array.from(new Set(ids));
+    let deletedCount = 0;
+
+    for (const id of uniqueIds) {
+      const deleted = await deletePayment(id, admin.id);
+      if (deleted) deletedCount++;
+    }
+
+    return NextResponse.json({ deletedCount });
   } catch (error) {
     return handleApiError(error);
   }

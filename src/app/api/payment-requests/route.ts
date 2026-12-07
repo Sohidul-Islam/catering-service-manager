@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireAuth } from "@/services/auth.service";
+import { requireAdmin, requireAuth } from "@/services/auth.service";
+import { logActivity } from "@/services/activity.service";
 import { submitPaymentVerificationRequest } from "@/services/payment-verification.service";
 import { bdtToPoisha } from "@/lib/money";
 import { handleApiError } from "@/lib/api-utils";
 import { PaymentMethod, PaymentVerificationStatus, UserRole } from "@prisma/client";
+
+const bulkDeleteRequestsSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(200),
+});
 
 const createRequestSchema = z.object({
   invoiceId: z.string().min(1),
@@ -77,6 +82,34 @@ export async function POST(req: NextRequest) {
     });
 
     return NextResponse.json({ request }, { status: 201 });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const admin = await requireAdmin();
+    const body = await req.json();
+    const { ids } = bulkDeleteRequestsSchema.parse(body);
+
+    const uniqueIds = Array.from(new Set(ids));
+    const result = await prisma.paymentVerificationRequest.deleteMany({
+      where: { id: { in: uniqueIds } },
+    });
+
+    await logActivity({
+      actorId: admin.id,
+      action: "DELETE_PAYMENT_VERIFICATION",
+      entityType: "PaymentVerificationRequest",
+      entityId: uniqueIds.join(","),
+      newValue: JSON.stringify({
+        deletedCount: result.count,
+        ids: uniqueIds,
+      }),
+    });
+
+    return NextResponse.json({ deletedCount: result.count });
   } catch (error) {
     return handleApiError(error);
   }
