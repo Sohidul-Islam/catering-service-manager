@@ -343,37 +343,57 @@ export default function GuestDashboardPage() {
         </Card>
       </div>
 
-      {/* Upcoming Schedule + Invoices */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card>
-          <CardHeader>
+      {/* Upcoming Meals (Full-Width Quick Strip) */}
+      <Card>
+        <CardHeader className="flex-row items-center justify-between gap-3">
+          <div>
             <CardTitle>Upcoming Meals</CardTitle>
             <CardDescription>Next 7 scheduled days</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {data.upcomingMeals.length === 0 ? (
-              <p className="text-sm text-slate-500 py-4">No upcoming records generated.</p>
-            ) : (
-              data.upcomingMeals.map((m) => (
+          </div>
+          <Link href="/guest/calendar">
+            <Button size="sm" variant="outline">
+              <Calendar className="h-4 w-4" /> Manage Schedule
+            </Button>
+          </Link>
+        </CardHeader>
+        <CardContent>
+          {data.upcomingMeals.length === 0 ? (
+            <p className="text-sm text-slate-500 py-4">No upcoming records generated.</p>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+              {data.upcomingMeals.map((m) => (
                 <div
                   key={m.id}
-                  className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2"
+                  className="flex flex-col justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 p-3"
                 >
-                  <span className="text-sm font-medium text-slate-900">{m.date}</span>
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs text-slate-500">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900">{m.date}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
                       {formatBDT(m.unitPricePoisha)}/meal
-                    </span>
-                    <Badge variant={m.quantity > 0 ? "success" : "muted"}>
-                      {m.quantity > 0 ? `${m.quantity} Meal` : "OFF"}
-                    </Badge>
+                    </p>
                   </div>
+                  <Badge
+                    className="w-fit"
+                    variant={m.quantity > 0 ? "success" : "muted"}
+                  >
+                    {m.quantity > 0 ? `${m.quantity} Meal` : "OFF"}
+                  </Badge>
                 </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
+      {/* Monthly Meal History & Calendar */}
+      <GuestMonthlyMealHistory
+        initialYear={data.year}
+        initialMonth={data.month}
+        refreshKey={historyRefreshKey}
+      />
+
+      {/* Billing & Payments */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card>
           <CardHeader className="flex-row items-center justify-between">
             <div>
@@ -418,55 +438,47 @@ export default function GuestDashboardPage() {
             )}
           </CardContent>
         </Card>
-      </div>
 
-      {/* Monthly Meal History & Summary */}
-      <GuestMonthlyMealHistory
-        initialYear={data.year}
-        initialMonth={data.month}
-        refreshKey={historyRefreshKey}
-      />
-
-      {/* Recent Payments */}
-      <Card>
-        <CardHeader className="flex-row items-center justify-between">
-          <div>
-            <CardTitle>Recent Payment History</CardTitle>
-            <CardDescription>Your latest recorded lunch payments</CardDescription>
-          </div>
-          <Link href="/guest/payments">
-            <Button size="sm" variant="outline">
-              <CreditCard className="h-4 w-4" /> View All
-            </Button>
-          </Link>
-        </CardHeader>
-        <CardContent>
-          {data.recentPayments.length === 0 ? (
-            <p className="text-sm text-slate-500 py-4">No payments recorded yet.</p>
-          ) : (
-            <div className="space-y-2">
-              {data.recentPayments.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2.5"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900">
-                      {p.invoice.invoiceNumber} • {p.paymentType.replace("_", " ")}
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      {new Date(p.paidAt).toLocaleDateString()} • {p.method.replace("_", " ")}
-                    </p>
-                  </div>
-                  <span className="text-sm font-bold text-emerald-700">
-                    {formatBDT(p.amountPoisha)}
-                  </span>
-                </div>
-              ))}
+        <Card>
+          <CardHeader className="flex-row items-center justify-between">
+            <div>
+              <CardTitle>Recent Payment History</CardTitle>
+              <CardDescription>Your latest recorded lunch payments</CardDescription>
             </div>
-          )}
-        </CardContent>
-      </Card>
+            <Link href="/guest/payments">
+              <Button size="sm" variant="outline">
+                <CreditCard className="h-4 w-4" /> View All
+              </Button>
+            </Link>
+          </CardHeader>
+          <CardContent>
+            {data.recentPayments.length === 0 ? (
+              <p className="text-sm text-slate-500 py-4">No payments recorded yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {data.recentPayments.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2.5"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">
+                        {p.invoice.invoiceNumber} • {p.paymentType.replace("_", " ")}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {new Date(p.paidAt).toLocaleDateString()} • {p.method.replace("_", " ")}
+                      </p>
+                    </div>
+                    <span className="text-sm font-bold text-emerald-700">
+                      {formatBDT(p.amountPoisha)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }
