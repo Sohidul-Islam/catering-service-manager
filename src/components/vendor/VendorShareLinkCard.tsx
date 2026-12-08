@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Check, Copy, ExternalLink, FileSpreadsheet, Link2, RefreshCw } from "lucide-react";
+import { BellRing, Check, Copy, ExternalLink, FileSpreadsheet, Link2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -20,6 +20,7 @@ export function VendorShareLinkCard({
   const [regenerating, setRegenerating] = useState(false);
   const [copiedVendor, setCopiedVendor] = useState(false);
   const [copiedOverview, setCopiedOverview] = useState(false);
+  const [copiedReminder, setCopiedReminder] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -85,6 +86,22 @@ export function VendorShareLinkCard({
     setCopiedOverview(true);
     toast.success("Monthly meal overview link copied!");
     setTimeout(() => setCopiedOverview(false), 2000);
+  }
+
+  async function handleCopyBillReminder() {
+    if (!overviewUrl) return;
+    const period = monthLabel || "this month's";
+    const reminderText = [
+      `Please check the ${period} catering bill from the link below and kindly complete your respective payments as soon as possible.`,
+      `${period} Catering Bill:`,
+      overviewUrl,
+      `Please clear your outstanding amount at your earliest convenience.`,
+      `Thank you for your cooperation!`,
+    ].join("\n");
+    await navigator.clipboard?.writeText(reminderText);
+    setCopiedReminder(true);
+    toast.success("Bill payment reminder copied!");
+    setTimeout(() => setCopiedReminder(false), 2000);
   }
 
   return (
@@ -176,6 +193,16 @@ export function VendorShareLinkCard({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                size="sm"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                onClick={() => void handleCopyBillReminder()}
+                disabled={loading || !overviewUrl}
+                title="Copy auto-generated bill payment reminder with this link"
+              >
+                {copiedReminder ? <Check className="h-3.5 w-3.5" /> : <BellRing className="h-3.5 w-3.5" />}
+                {copiedReminder ? "Copied Reminder" : "Copy Bill Reminder"}
+              </Button>
               <Button
                 size="sm"
                 variant="outline"
