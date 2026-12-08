@@ -16,6 +16,7 @@ import {
   setCachedDashboard,
 } from "@/lib/dashboard-cache";
 import { toast } from "sonner";
+import { GuestMonthlyMealHistory } from "@/components/guest/GuestMonthlyMealHistory";
 
 interface GuestDashboardData {
   year: number;
@@ -87,6 +88,7 @@ export default function GuestDashboardPage() {
   const [data, setData] = useState<GuestDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seqRef = useRef(0);
 
@@ -186,6 +188,7 @@ export default function GuestDashboardPage() {
           toast.success("Tomorrow's meal updated", { id: "tomorrow-meal-update" });
           invalidateDashboardCache("GUEST");
           invalidateCalendarCache();
+          setHistoryRefreshKey((k) => k + 1);
           await loadDashboard(true, true);
         }
       } catch (err) {
@@ -416,6 +419,13 @@ export default function GuestDashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Monthly Meal History & Summary */}
+      <GuestMonthlyMealHistory
+        initialYear={data.year}
+        initialMonth={data.month}
+        refreshKey={historyRefreshKey}
+      />
 
       {/* Recent Payments */}
       <Card>
