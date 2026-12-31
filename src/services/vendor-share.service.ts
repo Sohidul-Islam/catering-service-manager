@@ -75,11 +75,8 @@ async function createUniqueVendorToken(year: number, month: number, actorId: str
 }
 
 export async function getOrCreateCurrentVendorToken(actorId: string) {
-  const settings = await getSettings();
-  const now = getNowInTimezone(settings.timezone);
-
   const existing = await prisma.vendorShareToken.findFirst({
-    where: { year: now.year, month: now.month, revokedAt: null },
+    where: { revokedAt: null },
     orderBy: { createdAt: "desc" },
   });
 
@@ -87,6 +84,8 @@ export async function getOrCreateCurrentVendorToken(actorId: string) {
     return existing;
   }
 
+  const settings = await getSettings();
+  const now = getNowInTimezone(settings.timezone);
   return createUniqueVendorToken(now.year, now.month, actorId);
 }
 
@@ -95,7 +94,7 @@ export async function regenerateCurrentVendorToken(actorId: string) {
   const now = getNowInTimezone(settings.timezone);
 
   await prisma.vendorShareToken.updateMany({
-    where: { year: now.year, month: now.month, revokedAt: null },
+    where: { revokedAt: null },
     data: { revokedAt: new Date() },
   });
 
@@ -117,6 +116,8 @@ export interface PublicVendorMealSummary {
   timezone: string;
   year: number;
   month: number;
+  currentYear: number;
+  currentMonth: number;
   monthLabel: string;
   today: string;
   tomorrow: string;
@@ -128,8 +129,44 @@ export interface PublicVendorMealSummary {
 
 const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+export function resolveRequestedMonth(
+  nowYear: number,
+  nowMonth: number,
+  requestedYear?: number,
+  requestedMonth?: number
+): { year: number; month: number } {
+  if (requestedYear === undefined && requestedMonth === undefined) {
+    return { year: nowYear, month: nowMonth };
+  }
+  if (
+    requestedYear === undefined ||
+    requestedMonth === undefined ||
+    !Number.isInteger(requestedYear) ||
+    !Number.isInteger(requestedMonth) ||
+    requestedYear < 2020 ||
+    requestedYear > 2100 ||
+    requestedMonth < 1 ||
+    requestedMonth > 12
+  ) {
+    throw new VendorShareError("Invalid year or month parameter.", 400);
+  }
+  return { year: requestedYear, month: requestedMonth };
+}
+
+export function isCurrentOrNextMonth(
+  targetYear: number,
+  targetMonth: number,
+  nowYear: number,
+  nowMonth: number
+): boolean {
+  const diff = (targetYear - nowYear) * 12 + (targetMonth - nowMonth);
+  return diff === 0 || diff === 1;
+}
+
 export async function getPublicVendorMealSummary(
-  rawToken: string
+  rawToken: string,
+  requestedYear?: number,
+  requestedMonth?: number
 ): Promise<PublicVendorMealSummary> {
   const normalizedToken = rawToken.trim().toUpperCase();
   if (!normalizedToken || normalizedToken.length < 3 || normalizedToken.length > 6) {
@@ -146,33 +183,48 @@ export async function getPublicVendorMealSummary(
   }
 
   const now = getNowInTimezone(settings.timezone);
-  if (record.year !== now.year || record.month !== now.month) {
-    throw new VendorShareError(
-      "This vendor link was for an earlier month and has expired. Please request the current month's link from the admin.",
-      410
-    );
-  }
+  const { year: targetYear, month: targetMonth } = resolveRequestedMonth(
+    now.year,
+    now.month,
+    requestedYear,
+    requestedMonth
+  );
 
   const today = now.dateStr;
   const tomorrow = getNextDateStr(today);
   const tomorrowParsed = parseDateStr(tomorrow);
 
-  // Ensure current month (and next month if tomorrow crosses month boundary) schedules exist
+  // Ensure current month (and next month if tomorrow crosses month boundary or user is viewing next month)
   await ensureMonthSchedule(now.year, now.month, null, false, settings);
-  if (tomorrowParsed.year !== now.year || tomorrowParsed.month !== now.month) {
-    await ensureMonthSchedule(tomorrowParsed.year, tomorrowParsed.month, null, false, settings);
+  const needsNextMonthSchedule =
+    tomorrowParsed.year !== now.year ||
+    tomorrowParsed.month !== now.month ||
+    (isCurrentOrNextMonth(targetYear, targetMonth, now.year, now.month) &&
+      (targetYear !== now.year || targetMonth !== now.month));
+  if (needsNextMonthSchedule) {
+    const nextMonthYear = now.month === 12 ? now.year + 1 : now.year;
+    const nextMonth = now.month === 12 ? 1 : now.month + 1;
+    await ensureMonthSchedule(nextMonthYear, nextMonth, null, false, settings);
   }
 
-  const monthDates = getMonthDateRange(now.year, now.month);
+  const monthDates = getMonthDateRange(targetYear, targetMonth);
   const startDate = monthDates[0];
   const endDate = monthDates[monthDates.length - 1];
-  const queryEndDate = tomorrow > endDate ? tomorrow : endDate;
 
   const holidays = await prisma.holiday.findMany({
-    where: { date: { gte: startDate, lte: queryEndDate } },
+    where: {
+      OR: [
+        { date: { gte: startDate, lte: endDate } },
+        { date: { in: [today, tomorrow] } },
+      ],
+    },
   });
   const holidayMap = new Map(holidays.map((h) => [h.date, h]));
-  const closedDates = getDateRange(startDate, queryEndDate).filter(
+
+  const datesToCheck = new Set(getDateRange(startDate, endDate));
+  datesToCheck.add(today);
+  datesToCheck.add(tomorrow);
+  const closedDates = Array.from(datesToCheck).filter(
     (d) => !isWorkingDay(d, settings, holidayMap)
   );
   await cleanupClosedDayRecords(closedDates);
@@ -180,7 +232,10 @@ export async function getPublicVendorMealSummary(
   const groupedCounts = await prisma.mealRecord.groupBy({
     by: ["date"],
     where: {
-      date: { gte: startDate, lte: queryEndDate },
+      OR: [
+        { date: { gte: startDate, lte: endDate } },
+        { date: { in: [today, tomorrow] } },
+      ],
       quantity: { gt: 0 },
       user: { role: UserRole.GUEST },
     },
@@ -212,7 +267,7 @@ export async function getPublicVendorMealSummary(
   const todayMeals = countByDate.get(today) ?? 0;
   const tomorrowMeals = countByDate.get(tomorrow) ?? 0;
 
-  const monthLabel = new Date(now.year, now.month - 1, 1).toLocaleDateString("en-US", {
+  const monthLabel = new Date(targetYear, targetMonth - 1, 1).toLocaleDateString("en-US", {
     month: "long",
     year: "numeric",
   });
@@ -220,8 +275,10 @@ export async function getPublicVendorMealSummary(
   return {
     organizationName: settings.organizationName,
     timezone: settings.timezone,
-    year: now.year,
-    month: now.month,
+    year: targetYear,
+    month: targetMonth,
+    currentYear: now.year,
+    currentMonth: now.month,
     monthLabel,
     today,
     tomorrow,

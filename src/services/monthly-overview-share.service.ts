@@ -1,14 +1,18 @@
 import crypto from "crypto";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getDateRange, getDayOfWeek, getMonthDateRange } from "@/lib/timezone";
+import { getDateRange, getDayOfWeek, getMonthDateRange, getNowInTimezone } from "@/lib/timezone";
 import {
   cleanupClosedDayRecords,
   ensureMonthSchedule,
   getSettings,
   isWorkingDay,
 } from "./schedule.service";
-import { VendorShareError } from "./vendor-share.service";
+import {
+  isCurrentOrNextMonth,
+  resolveRequestedMonth,
+  VendorShareError,
+} from "./vendor-share.service";
 
 const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -39,6 +43,8 @@ export interface PublicMonthlyMealOverview {
   timezone: string;
   year: number;
   month: number;
+  currentYear: number;
+  currentMonth: number;
   monthLabel: string;
   summary: {
     totalGuests: number;
@@ -63,7 +69,9 @@ export function buildMonthlyOverviewShareUrl(token: string, origin?: string): st
 }
 
 export async function getPublicMonthlyMealOverview(
-  rawToken: string
+  rawToken: string,
+  requestedYear?: number,
+  requestedMonth?: number
 ): Promise<PublicMonthlyMealOverview> {
   const normalizedToken = rawToken.trim().toUpperCase();
   if (!normalizedToken || normalizedToken.length < 3 || normalizedToken.length > 6) {
@@ -79,8 +87,17 @@ export async function getPublicMonthlyMealOverview(
     throw new VendorShareError("This monthly meal overview link is invalid or has been revoked.", 404);
   }
 
-  const { year, month } = record;
-  await ensureMonthSchedule(year, month, null, false, settings);
+  const now = getNowInTimezone(settings.timezone);
+  const { year, month } = resolveRequestedMonth(
+    now.year,
+    now.month,
+    requestedYear,
+    requestedMonth
+  );
+
+  if (isCurrentOrNextMonth(year, month, now.year, now.month)) {
+    await ensureMonthSchedule(year, month, null, false, settings);
+  }
 
   const monthDates = getMonthDateRange(year, month);
   const startDate = monthDates[0];
@@ -230,6 +247,8 @@ export async function getPublicMonthlyMealOverview(
     timezone: settings.timezone,
     year,
     month,
+    currentYear: now.year,
+    currentMonth: now.month,
     monthLabel,
     summary: {
       totalGuests: guests.length,

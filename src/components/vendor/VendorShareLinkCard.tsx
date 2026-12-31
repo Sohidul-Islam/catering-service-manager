@@ -15,6 +15,7 @@ export function VendorShareLinkCard({
   const [token, setToken] = useState<string | null>(null);
   const [url, setUrl] = useState<string>("");
   const [overviewUrl, setOverviewUrl] = useState<string>("");
+  const [currentPeriod, setCurrentPeriod] = useState<{ year: number; month: number } | null>(null);
   const [monthLabel, setMonthLabel] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [regenerating, setRegenerating] = useState(false);
@@ -32,6 +33,7 @@ export function VendorShareLinkCard({
         setToken(json.token);
         setUrl(`${window.location.origin}/vendor-meals/${json.token}`);
         setOverviewUrl(`${window.location.origin}/monthly-meal-overview/${json.token}`);
+        setCurrentPeriod({ year: json.year, month: json.month });
         setMonthLabel(
           new Date(json.year, json.month - 1, 1).toLocaleDateString("en-US", {
             month: "long",
@@ -63,6 +65,13 @@ export function VendorShareLinkCard({
       const nextOverviewUrl = `${window.location.origin}/monthly-meal-overview/${json.token}`;
       setUrl(nextUrl);
       setOverviewUrl(nextOverviewUrl);
+      setCurrentPeriod({ year: json.year, month: json.month });
+      setMonthLabel(
+        new Date(json.year, json.month - 1, 1).toLocaleDateString("en-US", {
+          month: "long",
+          year: "numeric",
+        })
+      );
       await navigator.clipboard?.writeText(nextUrl);
       toast.success("New share token generated & vendor link copied!");
     } catch (err) {
@@ -91,10 +100,13 @@ export function VendorShareLinkCard({
   async function handleCopyBillReminder() {
     if (!overviewUrl) return;
     const period = monthLabel || "this month's";
+    const reminderUrl = currentPeriod
+      ? `${overviewUrl}?year=${currentPeriod.year}&month=${currentPeriod.month}`
+      : overviewUrl;
     const reminderText = [
       `Please check the ${period} catering bill from the link below and kindly complete your respective payments as soon as possible.`,
       `${period} Catering Bill:`,
-      overviewUrl,
+      reminderUrl,
       `Please clear your outstanding amount at your earliest convenience.`,
       `Thank you for your cooperation!`,
     ].join("\n");
@@ -140,7 +152,7 @@ export function VendorShareLinkCard({
               Vendor Daily Meal Count (No Guest Details)
             </p>
             <p className="text-xs text-slate-500">
-              Share with your meal vendor to view Today, Tomorrow, and daily total counts.
+              Persistent link for your meal vendor — always opens the current month with previous/next month navigation until revoked.
             </p>
             {!loading && url && (
               <p className="text-xs font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded px-2.5 py-1 inline-block break-all">

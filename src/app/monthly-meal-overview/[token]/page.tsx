@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "next/navigation";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   Banknote,
   CalendarDays,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Clock,
   ExternalLink,
@@ -57,6 +58,8 @@ interface MonthlyMealOverviewResponse {
   timezone: string;
   year: number;
   month: number;
+  currentYear: number;
+  currentMonth: number;
   monthLabel: string;
   summary: {
     totalGuests: number;
@@ -85,9 +88,44 @@ function StatusBadge({ status }: { status: MonthlyOverviewGuestRow["paymentStatu
   }
 }
 
-export default function PublicMonthlyMealOverviewPage() {
+function parseMonthParams(
+  yearStr: string | null,
+  monthStr: string | null
+): { year: number; month: number } | null {
+  if (!yearStr || !monthStr) return null;
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  if (
+    Number.isInteger(year) &&
+    Number.isInteger(month) &&
+    year >= 2020 &&
+    year <= 2100 &&
+    month >= 1 &&
+    month <= 12
+  ) {
+    return { year, month };
+  }
+  return null;
+}
+
+function shiftMonth(year: number, month: number, delta: number): { year: number; month: number } {
+  const totalMonths = year * 12 + (month - 1) + delta;
+  return {
+    year: Math.floor(totalMonths / 12),
+    month: (totalMonths % 12) + 1,
+  };
+}
+
+function PublicMonthlyMealOverviewContent() {
   const params = useParams<{ token: string }>();
+  const searchParams = useSearchParams();
+  const router = useRouter();
   const token = params?.token ?? "";
+
+  const initialPeriod = parseMonthParams(searchParams.get("year"), searchParams.get("month"));
+  const [selectedPeriod, setSelectedPeriod] = useState<{ year: number; month: number } | null>(
+    initialPeriod
+  );
 
   const [data, setData] = useState<MonthlyMealOverviewResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -98,23 +136,36 @@ export default function PublicMonthlyMealOverviewPage() {
   const [statusFilter, setStatusFilter] = useState<PaymentStatusFilter>("ALL");
   const [expandedGuests, setExpandedGuests] = useState<Record<string, boolean>>({});
 
-  const fetchOverview = useCallback(async () => {
-    const res = await fetch(`/api/public/monthly-meal-overview/${encodeURIComponent(token)}`, {
-      cache: "no-store",
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      throw new Error(json.error || "Unable to load monthly meal overview");
-    }
-    return json as MonthlyMealOverviewResponse;
-  }, [token]);
+  const fetchOverview = useCallback(
+    async (period: { year: number; month: number } | null) => {
+      const qs = period ? `?year=${period.year}&month=${period.month}` : "";
+      const res = await fetch(
+        `/api/public/monthly-meal-overview/${encodeURIComponent(token)}${qs}`,
+        { cache: "no-store" }
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || "Unable to load monthly meal overview");
+      }
+      return json as MonthlyMealOverviewResponse;
+    },
+    [token]
+  );
 
-  async function handleRefresh() {
+  async function loadPeriod(period: { year: number; month: number } | null, updateUrl = true) {
     if (!token) return;
     setRefreshing(true);
+    setSelectedPeriod(period);
+    if (updateUrl) {
+      const nextUrl = period
+        ? `/monthly-meal-overview/${encodeURIComponent(token)}?year=${period.year}&month=${period.month}`
+        : `/monthly-meal-overview/${encodeURIComponent(token)}`;
+      router.replace(nextUrl, { scroll: false });
+    }
     try {
-      const json = await fetchOverview();
+      const json = await fetchOverview(period);
       setData(json);
+      setExpandedGuests({});
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invalid or expired link");
@@ -123,10 +174,25 @@ export default function PublicMonthlyMealOverviewPage() {
     }
   }
 
+  async function handleRefresh() {
+    await loadPeriod(selectedPeriod, false);
+  }
+
+  function handleStepMonth(delta: number) {
+    if (!data) return;
+    const next = shiftMonth(data.year, data.month, delta);
+    const isBackToCurrent = next.year === data.currentYear && next.month === data.currentMonth;
+    void loadPeriod(isBackToCurrent ? null : next, true);
+  }
+
+  function handleCurrentMonth() {
+    void loadPeriod(null, true);
+  }
+
   useEffect(() => {
     if (!token) return;
     let active = true;
-    fetchOverview()
+    fetchOverview(selectedPeriod)
       .then((json) => {
         if (!active) return;
         setData(json);
@@ -142,7 +208,9 @@ export default function PublicMonthlyMealOverviewPage() {
     return () => {
       active = false;
     };
-  }, [token, fetchOverview]);
+    // Initial load only; subsequent month changes use loadPeriod
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
 
   const filteredGuests = useMemo(() => {
     if (!data) return [];
@@ -202,6 +270,8 @@ export default function PublicMonthlyMealOverviewPage() {
     { value: "NOT_INVOICED", label: "Not Invoiced", count: data.summary.notInvoicedCount },
   ];
 
+  const isCurrentMonth = data.year === data.currentYear && data.month === data.currentMonth;
+
   return (
     <div className="min-h-screen bg-slate-50 py-8 px-4">
       <div className="max-w-5xl mx-auto space-y-6">
@@ -223,15 +293,54 @@ export default function PublicMonthlyMealOverviewPage() {
             </div>
           </div>
 
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void handleRefresh()}
-            disabled={refreshing}
-          >
-            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-            {refreshing ? "Refreshing..." : "Refresh"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => handleStepMonth(-1)}
+                disabled={refreshing}
+                aria-label="Previous month"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Prev
+              </Button>
+              <span className="px-2.5 text-xs font-semibold text-slate-800 min-w-[110px] text-center">
+                {data.monthLabel}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => handleStepMonth(1)}
+                disabled={refreshing}
+                aria-label="Next month"
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+
+            {!isCurrentMonth && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleCurrentMonth}
+                disabled={refreshing}
+              >
+                Current Month
+              </Button>
+            )}
+
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void handleRefresh()}
+              disabled={refreshing}
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+              {refreshing ? "Loading..." : "Refresh"}
+            </Button>
+          </div>
         </div>
 
         {/* Summary KPI Cards */}
@@ -511,5 +620,22 @@ export default function PublicMonthlyMealOverviewPage() {
         </Card>
       </div>
     </div>
+  );
+}
+
+export default function PublicMonthlyMealOverviewPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+          <PageLoader
+            label="Loading monthly meal overview..."
+            description="Fetching guest meal totals, billing, and payment statuses"
+          />
+        </div>
+      }
+    >
+      <PublicMonthlyMealOverviewContent />
+    </Suspense>
   );
 }
