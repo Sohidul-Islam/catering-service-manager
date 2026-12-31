@@ -11,7 +11,14 @@ import { renderPaymentConfirmationEmail } from "@/lib/email/templates/payment-co
 import { renderGuestInvitationEmail } from "@/lib/email/templates/guest-invitation";
 import { renderPasswordResetEmail } from "@/lib/email/templates/password-reset";
 import { getSettings } from "./schedule.service";
-import { buildPublicInvoiceUrl, generatePublicInvoiceToken, getActivePublicToken } from "./public-invoice.service";
+import {
+  buildPublicInvoicePdfUrl,
+  buildPublicInvoiceUrl,
+  generatePublicInvoiceToken,
+  getActivePublicToken,
+  getPublicInvoiceByToken,
+} from "./public-invoice.service";
+import { generateInvoicePdfBuffer } from "@/lib/invoice-pdf-buffer";
 import { formatMonthYear } from "@/lib/timezone";
 import { EmailType } from "@prisma/client";
 
@@ -223,7 +230,7 @@ export async function previewInvoiceEmail(params: {
   actorId?: string;
   origin?: string;
   ensurePublicToken?: boolean;
-}): Promise<EmailPreviewPayload & { publicUrl: string | null }> {
+}): Promise<EmailPreviewPayload & { publicUrl: string | null; pdfUrl: string | null; publicToken: string | null }> {
   const invoice = await prisma.invoice.findUnique({
     where: { id: params.invoiceId },
     include: { user: { select: { id: true, name: true, email: true } } },
@@ -241,6 +248,9 @@ export async function previewInvoiceEmail(params: {
   const publicUrl = tokenRecord
     ? buildPublicInvoiceUrl(tokenRecord.token, params.origin)
     : null;
+  const pdfUrl = tokenRecord
+    ? buildPublicInvoicePdfUrl(tokenRecord.token, params.origin)
+    : null;
 
   const billingPeriod = formatMonthYear(invoice.year, invoice.month);
 
@@ -253,6 +263,7 @@ export async function previewInvoiceEmail(params: {
     paidAmountPoisha: invoice.paidAmountPoisha,
     status: invoice.status,
     publicUrl,
+    pdfUrl,
   });
 
   return {
@@ -260,6 +271,8 @@ export async function previewInvoiceEmail(params: {
     recipientEmail: invoice.user.email,
     recipientName: invoice.user.name,
     publicUrl,
+    pdfUrl,
+    publicToken: tokenRecord?.token ?? null,
     ...rendered,
     meta: {
       invoiceId: invoice.id,
@@ -279,7 +292,7 @@ export async function sendInvoiceEmail(params: {
 }) {
   const invoice = await prisma.invoice.findUnique({
     where: { id: params.invoiceId },
-    select: { id: true, userId: true },
+    select: { id: true, userId: true, invoiceNumber: true },
   });
   if (!invoice) {
     throw new NotificationError("Invoice not found.", 404);
@@ -291,6 +304,20 @@ export async function sendInvoiceEmail(params: {
     origin: params.origin,
     ensurePublicToken: true,
   });
+
+  const attachments: { filename: string; content: Buffer; contentType: string }[] = [];
+  if (preview.publicToken) {
+    const publicInvoice = await getPublicInvoiceByToken(preview.publicToken);
+    if (publicInvoice) {
+      const pdfBuffer = generateInvoicePdfBuffer(publicInvoice);
+      const safeInvoiceNo = invoice.invoiceNumber.replace(/[^A-Za-z0-9._-]/g, "_");
+      attachments.push({
+        filename: `Invoice-${safeInvoiceNo}.pdf`,
+        content: pdfBuffer,
+        contentType: "application/pdf",
+      });
+    }
+  }
 
   const priorSent = await prisma.emailLog.findFirst({
     where: {
@@ -306,11 +333,64 @@ export async function sendInvoiceEmail(params: {
     subject: preview.subject,
     html: preview.html,
     text: preview.text,
+    attachments,
     guestId: invoice.userId,
     invoiceId: invoice.id,
     sentById: params.sentById,
     isResend: Boolean(priorSent),
   });
+}
+
+export async function sendBulkInvoiceEmails(params: {
+  invoiceIds: string[];
+  sentById: string;
+  origin?: string;
+}) {
+  const uniqueInvoiceIds = Array.from(new Set(params.invoiceIds));
+  if (uniqueInvoiceIds.length === 0) return [];
+
+  const CONCURRENCY = 5;
+  const results: {
+    invoiceId: string;
+    recipientEmail: string | null;
+    success: boolean;
+    emailLogId: string | null;
+    error: string | null;
+  }[] = [];
+
+  for (let i = 0; i < uniqueInvoiceIds.length; i += CONCURRENCY) {
+    const batch = uniqueInvoiceIds.slice(i, i + CONCURRENCY);
+    const batchResults = await Promise.all(
+      batch.map(async (invoiceId) => {
+        try {
+          const res = await sendInvoiceEmail({
+            invoiceId,
+            sentById: params.sentById,
+            origin: params.origin,
+          });
+
+          return {
+            invoiceId,
+            recipientEmail: res.emailLog.recipientEmail,
+            success: res.success,
+            emailLogId: res.emailLog.id,
+            error: res.success ? null : res.error,
+          };
+        } catch (err) {
+          return {
+            invoiceId,
+            recipientEmail: null,
+            success: false,
+            emailLogId: null,
+            error: err instanceof Error ? err.message : "Failed to send invoice email",
+          };
+        }
+      })
+    );
+    results.push(...batchResults);
+  }
+
+  return results;
 }
 
 export async function previewPaymentConfirmationEmail(paymentId: string): Promise<EmailPreviewPayload> {

@@ -135,7 +135,7 @@ export default function AdminInvoicesPage() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
   const [previewData, setPreviewData] = useState<EmailPreviewData | null>(null);
-  const [emailInvoiceId, setEmailInvoiceId] = useState<string | null>(null);
+  const [emailInvoiceIds, setEmailInvoiceIds] = useState<string[]>([]);
 
   const loadInvoices = useCallback(
     async (signal?: AbortSignal) => {
@@ -301,20 +301,49 @@ export default function AdminInvoicesPage() {
     }
   }
 
-  async function openInvoiceEmailPreview(invoiceId: string) {
-    setEmailInvoiceId(invoiceId);
+  async function openInvoiceEmailPreview(target: string | string[]) {
+    const ids = Array.isArray(target) ? Array.from(new Set(target)) : [target];
+    if (ids.length === 0) {
+      toast.error("Select at least one invoice first");
+      return;
+    }
+
+    setEmailInvoiceIds(ids);
     setPreviewOpen(true);
     setPreviewLoading(true);
     try {
       const res = await fetch("/api/emails/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ emailType: "INVOICE", invoiceId }),
+        body: JSON.stringify(
+          ids.length === 1
+            ? { emailType: "INVOICE", invoiceId: ids[0] }
+            : { emailType: "INVOICE", invoiceIds: ids }
+        ),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Failed to preview email");
-      setPreviewData(json.preview);
-      await loadInvoices();
+
+      const selectedRows = invoices.filter((inv) => ids.includes(inv.id));
+      const names = selectedRows.map((inv) => inv.user.name).join(", ");
+      const alreadySentCount = selectedRows.filter(
+        (inv) => Boolean(inv.emailLogs?.[0]?.sentAt)
+      ).length;
+
+      const extraNote =
+        ids.length > 1
+          ? `Selected guests (${ids.length}): ${names}. Each guest will receive their own personalized invoice email with a direct PDF download link and attached PDF.${
+              alreadySentCount > 0
+                ? ` (${alreadySentCount} already sent previously — will be re-sent.)`
+                : ""
+            }`
+          : "Includes a direct PDF download link, online invoice link, and an attached PDF copy.";
+
+      setPreviewData({
+        ...json.preview,
+        recipientCount: json.recipientCount ?? ids.length,
+        extraNote,
+      });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Preview failed");
       setPreviewOpen(false);
@@ -324,18 +353,37 @@ export default function AdminInvoicesPage() {
   }
 
   async function handleSendInvoiceEmail() {
-    if (!emailInvoiceId) return;
+    if (emailInvoiceIds.length === 0) return;
     setSendingEmail(true);
     try {
+      const isBulk = emailInvoiceIds.length > 1;
       const res = await fetch("/api/emails/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ emailType: "INVOICE", invoiceId: emailInvoiceId }),
+        body: JSON.stringify(
+          isBulk
+            ? { emailType: "INVOICE", invoiceIds: emailInvoiceIds }
+            : { emailType: "INVOICE", invoiceId: emailInvoiceIds[0] }
+        ),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Failed to send invoice email");
-      toast.success("Invoice email sent");
+
+      if (isBulk) {
+        if (json.failedCount > 0) {
+          toast.warning(
+            `Sent ${json.sentCount} invoice email(s), ${json.failedCount} failed (check Email Logs)`
+          );
+        } else {
+          toast.success(`Sent ${json.sentCount} invoice email(s)`);
+        }
+      } else {
+        toast.success("Invoice email sent");
+      }
+
       setPreviewOpen(false);
+      setEmailInvoiceIds([]);
+      setSelectedInvoiceIds([]);
       await loadInvoices();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Email send failed");
@@ -401,13 +449,22 @@ export default function AdminInvoicesPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {selectedInvoiceIds.length > 0 && (
-              <Button
-                size="sm"
-                variant="destructive"
-                onClick={() => setBulkDeleteOpen(true)}
-              >
-                <Trash2 className="h-3.5 w-3.5" /> Delete Selected ({selectedInvoiceIds.length})
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  onClick={() => openInvoiceEmailPreview(selectedInvoiceIds)}
+                  disabled={sendingEmail}
+                >
+                  <Mail className="h-3.5 w-3.5" /> Send Email ({selectedInvoiceIds.length})
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => setBulkDeleteOpen(true)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Delete Selected ({selectedInvoiceIds.length})
+                </Button>
+              </>
             )}
             <div className="relative">
               <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />

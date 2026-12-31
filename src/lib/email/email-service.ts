@@ -3,12 +3,19 @@ import { logActivity } from "@/services/activity.service";
 import { EmailStatus, EmailType } from "@prisma/client";
 import { getFromAddress, getTransporter } from "./mailer";
 
+export interface EmailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+}
+
 export interface SendLoggedEmailParams {
   emailType: EmailType;
   recipientEmail: string;
   subject: string;
   html: string;
   text: string;
+  attachments?: EmailAttachment[];
   guestId?: string | null;
   mealDate?: string | null;
   invoiceId?: string | null;
@@ -24,6 +31,7 @@ export async function sendAndLogEmail(params: SendLoggedEmailParams) {
     subject,
     html,
     text,
+    attachments,
     guestId,
     mealDate,
     invoiceId,
@@ -77,6 +85,7 @@ export async function sendAndLogEmail(params: SendLoggedEmailParams) {
       subject,
       html,
       text,
+      ...(attachments && attachments.length > 0 ? { attachments } : {}),
     });
 
     const messageId = info.messageId || `smtp-${Date.now()}`;

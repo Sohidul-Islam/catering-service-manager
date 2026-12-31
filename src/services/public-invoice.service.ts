@@ -11,6 +11,14 @@ export function buildPublicInvoiceUrl(token: string, origin?: string): string {
   return `${base}/invoice/${token}`;
 }
 
+export function buildPublicInvoicePdfUrl(token: string, origin?: string): string {
+  const base = (origin || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3001").replace(
+    /\/$/,
+    ""
+  );
+  return `${base}/api/public/invoice/${token}/pdf`;
+}
+
 export async function getActivePublicToken(invoiceId: string) {
   return prisma.publicInvoiceToken.findFirst({
     where: { invoiceId, revokedAt: null },

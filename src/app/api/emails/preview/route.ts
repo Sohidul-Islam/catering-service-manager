@@ -28,7 +28,8 @@ const previewSchema = z.discriminatedUnion("emailType", [
   }),
   z.object({
     emailType: z.literal(EmailType.INVOICE),
-    invoiceId: z.string().min(1),
+    invoiceId: z.string().min(1).optional(),
+    invoiceIds: z.array(z.string().min(1)).min(1).max(200).optional(),
   }),
   z.object({
     emailType: z.literal(EmailType.PAYMENT_CONFIRMATION),
@@ -62,13 +63,25 @@ export async function POST(req: NextRequest) {
     }
 
     if (data.emailType === EmailType.INVOICE) {
+      const targetIds = data.invoiceIds?.length
+        ? Array.from(new Set(data.invoiceIds))
+        : data.invoiceId
+        ? [data.invoiceId]
+        : [];
+      if (targetIds.length === 0) {
+        return NextResponse.json(
+          { error: "Provide invoiceId or invoiceIds for invoice email preview." },
+          { status: 400 }
+        );
+      }
+
       const preview = await previewInvoiceEmail({
-        invoiceId: data.invoiceId,
+        invoiceId: targetIds[0],
         actorId: admin.id,
         origin,
-        ensurePublicToken: false,
+        ensurePublicToken: true,
       });
-      return NextResponse.json({ preview, recipientCount: 1 });
+      return NextResponse.json({ preview, recipientCount: targetIds.length });
     }
 
     const preview = await previewPaymentConfirmationEmail(data.paymentId);

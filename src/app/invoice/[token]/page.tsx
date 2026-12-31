@@ -1,6 +1,6 @@
 import React from "react";
 import { notFound } from "next/navigation";
-import { CheckCircle2, Clock, UtensilsCrossed } from "lucide-react";
+import { CheckCircle2, Clock, Download, UtensilsCrossed } from "lucide-react";
 import { PrintInvoiceButton } from "@/components/invoice/PrintInvoiceButton";
 import { getPublicInvoiceByToken } from "@/services/public-invoice.service";
 import { formatBDT } from "@/lib/money";
@@ -64,7 +64,15 @@ export default async function PublicInvoicePage({
                 {invoice.status.replace("_", " ")}
               </span>
             </div>
-            <PrintInvoiceButton />
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <a
+                href={`/api/public/invoice/${token}/pdf`}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors"
+              >
+                <Download className="h-3.5 w-3.5" /> Download PDF
+              </a>
+              <PrintInvoiceButton />
+            </div>
           </div>
         </div>
 

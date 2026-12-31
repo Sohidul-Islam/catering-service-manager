@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/services/auth.service";
 import {
+  sendBulkInvoiceEmails,
   sendInvoiceEmail,
   sendMealAdjustmentEmail,
   sendMealConfirmationEmails,
@@ -28,7 +29,8 @@ const sendSchema = z.discriminatedUnion("emailType", [
   }),
   z.object({
     emailType: z.literal(EmailType.INVOICE),
-    invoiceId: z.string().min(1),
+    invoiceId: z.string().min(1).optional(),
+    invoiceIds: z.array(z.string().min(1)).min(1).max(200).optional(),
   }),
   z.object({
     emailType: z.literal(EmailType.PAYMENT_CONFIRMATION),
@@ -64,6 +66,24 @@ export async function POST(req: NextRequest) {
     }
 
     if (data.emailType === EmailType.INVOICE) {
+      if (data.invoiceIds && data.invoiceIds.length > 0) {
+        const results = await sendBulkInvoiceEmails({
+          invoiceIds: data.invoiceIds,
+          sentById: admin.id,
+          origin,
+        });
+        const sentCount = results.filter((r) => r.success).length;
+        const failedCount = results.length - sentCount;
+        return NextResponse.json({ results, sentCount, failedCount });
+      }
+
+      if (!data.invoiceId) {
+        return NextResponse.json(
+          { error: "Provide invoiceId or invoiceIds for sending invoice emails." },
+          { status: 400 }
+        );
+      }
+
       const res = await sendInvoiceEmail({
         invoiceId: data.invoiceId,
         sentById: admin.id,

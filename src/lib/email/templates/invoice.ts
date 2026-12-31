@@ -10,6 +10,7 @@ export interface InvoiceEmailParams {
   paidAmountPoisha: number;
   status: string;
   publicUrl?: string | null;
+  pdfUrl?: string | null;
 }
 
 export function renderInvoiceEmail(params: InvoiceEmailParams): EmailTemplateOutput {
@@ -22,6 +23,7 @@ export function renderInvoiceEmail(params: InvoiceEmailParams): EmailTemplateOut
     paidAmountPoisha,
     status,
     publicUrl,
+    pdfUrl,
   } = params;
 
   const duePoisha = Math.max(0, totalAmountPoisha - paidAmountPoisha);
@@ -42,11 +44,14 @@ export function renderInvoiceEmail(params: InvoiceEmailParams): EmailTemplateOut
     `Total Paid: ${paidStr}`,
     `Outstanding Due: ${dueStr}`,
     `Payment Status: ${statusLabel}`,
+    pdfUrl ? `\nDownload Invoice (PDF):\n${pdfUrl}` : "",
     publicUrl ? `\nView Full Invoice & Payment History:\n${publicUrl}` : "",
+    ``,
+    `A PDF copy of this invoice is also attached to this email.`,
     ``,
     `Thank you.`,
   ]
-    .filter(Boolean)
+    .filter((line, idx, arr) => line !== "" || (idx > 0 && arr[idx - 1] !== ""))
     .join("\n");
 
   const html = wrapEmailLayout(
@@ -63,13 +68,32 @@ export function renderInvoiceEmail(params: InvoiceEmailParams): EmailTemplateOut
        <tr><td style="padding:8px 12px;">Status</td><td style="padding:8px 12px;text-align:right;font-weight:600;">${escapeHtml(statusLabel)}</td></tr>
      </table>
      ${
-       publicUrl
+       pdfUrl || publicUrl
          ? `<div style="margin:20px 0;text-align:center;">
-              <a href="${escapeHtml(publicUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:8px;font-weight:600;">View Public Invoice</a>
-              <p style="margin:8px 0 0;font-size:12px;color:#64748b;word-break:break-all;">${escapeHtml(publicUrl)}</p>
+              ${
+                pdfUrl
+                  ? `<a href="${escapeHtml(pdfUrl)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:8px;font-weight:600;margin:4px 6px;">Download Invoice (PDF)</a>`
+                  : ""
+              }
+              ${
+                publicUrl
+                  ? `<a href="${escapeHtml(publicUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:8px;font-weight:600;margin:4px 6px;">View Online Invoice</a>`
+                  : ""
+              }
+              ${
+                pdfUrl
+                  ? `<p style="margin:10px 0 0;font-size:12px;color:#64748b;word-break:break-all;">PDF Link: <a href="${escapeHtml(pdfUrl)}" style="color:#2563eb;">${escapeHtml(pdfUrl)}</a></p>`
+                  : ""
+              }
+              ${
+                publicUrl
+                  ? `<p style="margin:4px 0 0;font-size:12px;color:#64748b;word-break:break-all;">Online Link: <a href="${escapeHtml(publicUrl)}" style="color:#2563eb;">${escapeHtml(publicUrl)}</a></p>`
+                  : ""
+              }
             </div>`
          : ""
      }
+     <p style="font-size:13px;color:#475569;">A PDF copy of your invoice is also attached to this email for your convenience.</p>
      <p>Thank you.</p>`
   );
 
